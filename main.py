@@ -14,3 +14,7 @@ async def root():
 @app.get("/hello/{name}")
 async def say_hello(name: str):
     return {"message": f"Hello, {name}"}
+
+@app.get("/Hi/{name}")
+async def say_hi(name: str):
+    return {"message":f"Hi,{name},欢迎学习FastAPI，已经为你准备好了专属的{name}老师"}
