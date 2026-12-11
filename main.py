@@ -1,4 +1,4 @@
-from fastapi import FastAPI,Path
+from fastapi import FastAPI,Path,Query
 
 # 创建应用实例。启动命令 uvicorn main:app --reload 里的 "app" 指的就是这个对象
 app = FastAPI()
@@ -22,3 +22,10 @@ async def say_hi(name: str):
 @app.get("/books/{id}")
 async def get_book(id:int=Path(...,ge=1,le=4,description="书本编号范围：1-4")):
     return {f"这是第{id}本书，书名是{books[id-1]}"}
+
+@app.get("/news/new_lists")
+async def get_new_lists(
+        skip:int=Query(0,description="跳过的记录数",lt=100),
+        limit:int=Query(10,description="返回的记录数"),
+):
+    return {f"skip:{skip},limit:{limit}"}
