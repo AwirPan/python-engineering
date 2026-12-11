@@ -9,7 +9,7 @@ app = FastAPI()
 async def root():
     return {"message": "Hello World"}
 
-
+books=["西游记","红楼梦","水浒传","三国演义"]
 # {name} 是路径参数，访问 /hello/小明 时 name 的值就是 "小明"
 @app.get("/hello/{name}")
 async def say_hello(name: str):
@@ -18,3 +18,7 @@ async def say_hello(name: str):
 @app.get("/Hi/{name}")
 async def say_hi(name: str):
     return {"message":f"Hi,{name},欢迎学习FastAPI，已经为你准备好了专属的{name}老师"}
+
+@app.get("/books/{id}")
+async def get_book(id:int):
+    return {f"这是第{id}本书，书名是{books[id-1]}"}
