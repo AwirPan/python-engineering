@@ -28,6 +28,12 @@ async def get_new_lists(
 class User(BaseModel):
     username:str=Field(default="张三",min_length=2,max_length=10,description="用户名,长度要求2-10个字")
     password:str=Field(...,min_length=6,max_length=15,description="用户密码")
+class AskRequest(BaseModel):
+    question:str=Field(...,min_length=1,max_length=200,description="用户提问内容，长度 1-200 字")
 @app.post("/register")
 async def register(user: User):
     return user
+
+@app.post("/ask")
+async def ask(ask_request: AskRequest):
+    return {"question":ask_request.question}
