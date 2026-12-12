@@ -1,16 +1,11 @@
 from fastapi import FastAPI,Path,Query
-
-# 创建应用实例。启动命令 uvicorn main:app --reload 里的 "app" 指的就是这个对象
+from pydantic import BaseModel
 app = FastAPI()
-
-
-# 装饰器把下面这个函数绑到 GET / 上：访问根路径时由它来处理请求
 @app.get("/")
 async def root():
     return {"message": "Hello World"}
 
 books=["西游记","红楼梦","水浒传","三国演义"]
-# {name} 是路径参数，访问 /hello/小明 时 name 的值就是 "小明"
 @app.get("/hello/{name}")
 async def say_hello(name: str):
     return {"message": f"Hello, {name}"}
@@ -29,3 +24,10 @@ async def get_new_lists(
         limit:int=Query(10,description="返回的记录数"),
 ):
     return {f"skip:{skip},limit:{limit}"}
+
+class User(BaseModel):
+    username: str
+    password:str
+@app.post("/register")
+async def register(user: User):
+    return user
