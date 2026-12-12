@@ -1,5 +1,5 @@
 from fastapi import FastAPI,Path,Query
-from pydantic import BaseModel
+from pydantic import BaseModel,Field
 app = FastAPI()
 @app.get("/")
 async def root():
@@ -26,8 +26,8 @@ async def get_new_lists(
     return {f"skip:{skip},limit:{limit}"}
 
 class User(BaseModel):
-    username: str
-    password:str
+    username:str=Field(default="张三",min_length=2,max_length=10,description="用户名,长度要求2-10个字")
+    password:str=Field(...,min_length=6,max_length=15,description="用户密码")
 @app.post("/register")
 async def register(user: User):
     return user
