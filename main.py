@@ -1,5 +1,13 @@
-from fastapi import FastAPI,Path,Query
+from fastapi import FastAPI,Path,Query,HTTPException
 from pydantic import BaseModel,Field
+import os
+import requests
+from dotenv import load_dotenv
+load_dotenv()
+api_key = os.getenv("DEEPSEEK_API_KEY")
+api_url = "https://api.deepseek.com/chat/completions"
+headers = {"Authorization": "Bearer " + api_key}
+knowledge_lines = open("knowledge.txt", encoding="utf-8").read().splitlines()
 app = FastAPI()
 @app.get("/")
 async def root():
@@ -36,4 +44,20 @@ async def register(user: User):
 
 @app.post("/ask")
 async def ask(ask_request: AskRequest):
-    return {"question":ask_request.question}
+    matched_lines = []
+    for line in knowledge_lines:
+        tag = line.split(" ")[0]
+        if tag in ask_request.question:
+            matched_lines.append(line)
+    if matched_lines:
+        retrieved_context = "\n".join(matched_lines)
+        content = retrieved_context + "\n" + ask_request.question
+    else:
+        content = ask_request.question
+    messages = [{"role": "user", "content": content}]
+    payload = {"model": "deepseek-flash", "messages": messages}
+    response=requests.post(api_url, headers=headers, json=payload)
+    if response.status_code != 200:
+        raise HTTPException(status_code=502, detail="模型请求失败，状态码：" + str(response.status_code))
+    answer=response.json()["choices"][0]["message"]["content"]
+    return {"answer": answer}
