@@ -1,5 +1,6 @@
 from fastapi import FastAPI,Path,Query,HTTPException
 from pydantic import BaseModel,Field
+from fastapi.responses import HTMLResponse
 import os
 import requests
 from dotenv import load_dotenv
@@ -61,3 +62,30 @@ async def ask(ask_request: AskRequest):
         raise HTTPException(status_code=502, detail="模型请求失败，状态码：" + str(response.status_code))
     answer=response.json()["choices"][0]["message"]["content"]
     return {"answer": answer}
+
+@app.get("/chat", response_class=HTMLResponse)
+async def chat_page():
+    return """<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8"><title>知识库问答</title></head>
+<body>
+<h1>知识库问答</h1>
+<input id="question" type="text" placeholder="输入你的问题">
+<button id="send">提问</button>
+<div id="answer"></div>
+<script>
+const questionInput = document.getElementById("question");
+const sendButton = document.getElementById("send");
+const answerBox = document.getElementById("answer");
+sendButton.addEventListener("click", async () => {
+    const response = await fetch("/ask", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({question: questionInput.value})
+    });
+    const data = await response.json();
+    answerBox.textContent = data.answer;
+});
+</script>
+</body>
+</html>"""
