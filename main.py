@@ -39,6 +39,7 @@ class User(BaseModel):
     password:str=Field(...,min_length=6,max_length=15,description="用户密码")
 class AskRequest(BaseModel):
     question:str=Field(...,min_length=1,max_length=200,description="用户提问内容，长度 1-200 字")
+    history: list[dict] = Field(default_factory=list, description="之前的对话记录，每项含 role 和 content")
 @app.post("/register")
 async def register(user: User):
     return user
@@ -55,13 +56,14 @@ async def ask(ask_request: AskRequest):
         content = retrieved_context + "\n" + ask_request.question
     else:
         content = ask_request.question
-    messages = [{"role": "user", "content": content}]
+    messages = ask_request.history + [{"role": "user", "content": content}]
     payload = {"model": "deepseek-flash", "messages": messages}
     response=requests.post(api_url, headers=headers, json=payload)
     if response.status_code != 200:
         raise HTTPException(status_code=502, detail="模型请求失败，状态码：" + str(response.status_code))
     answer=response.json()["choices"][0]["message"]["content"]
-    return {"answer": answer}
+    updated_messages = messages + [{"role": "assistant", "content": answer}]
+    return {"answer": answer, "history": updated_messages}
 
 @app.get("/chat", response_class=HTMLResponse)
 async def chat_page():
@@ -72,19 +74,24 @@ async def chat_page():
 <h1>知识库问答</h1>
 <input id="question" type="text" placeholder="输入你的问题">
 <button id="send">提问</button>
-<div id="answer"></div>
+<div id="answer" style="white-space: pre-wrap;"></div>
 <script>
 const questionInput = document.getElementById("question");
 const sendButton = document.getElementById("send");
 const answerBox = document.getElementById("answer");
+let conversationHistory = [];
 sendButton.addEventListener("click", async () => {
     const response = await fetch("/ask", {
         method: "POST",
         headers: {"Content-Type": "application/json"},
-        body: JSON.stringify({question: questionInput.value})
+        body: JSON.stringify({question: questionInput.value, history: conversationHistory})
     });
     const data = await response.json();
-    answerBox.textContent = data.answer;
+    answerBox.textContent += "问：" + questionInput.value + "\\n答：" + data.answer + "\\n\\n";
+    if (data.history) {
+        conversationHistory = data.history;
+    }
+    questionInput.value = "";
 });
 </script>
 </body>
