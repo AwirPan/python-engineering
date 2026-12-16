@@ -6,6 +6,9 @@ import requests
 from dotenv import load_dotenv
 load_dotenv()
 api_key = os.getenv("DEEPSEEK_API_KEY")
+embedding_api_key = os.getenv("SILICONFLOW_API_KEY")
+embedding_url = "https://api.siliconflow.cn/v1/embeddings"
+embedding_headers = {"Authorization": "Bearer " + embedding_api_key}
 api_url = "https://api.deepseek.com/chat/completions"
 headers = {"Authorization": "Bearer " + api_key}
 knowledge_lines = open("knowledge.txt", encoding="utf-8").read().splitlines()
