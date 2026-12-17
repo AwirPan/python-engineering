@@ -12,6 +12,11 @@ embedding_headers = {"Authorization": "Bearer " + embedding_api_key}
 api_url = "https://api.deepseek.com/chat/completions"
 headers = {"Authorization": "Bearer " + api_key}
 knowledge_lines = open("knowledge.txt", encoding="utf-8").read().splitlines()
+
+def get_embedding(text):
+    embedding_payload = {"model": "BAAI/bge-m3", "input": text}
+    embedding_response=requests.post(embedding_url, headers=embedding_headers, json=embedding_payload)
+    return embedding_response.json()["data"][0]["embedding"]
 app = FastAPI()
 @app.get("/")
 async def root():
