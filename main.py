@@ -17,6 +17,13 @@ def get_embedding(text):
     embedding_payload = {"model": "BAAI/bge-m3", "input": text}
     embedding_response=requests.post(embedding_url, headers=embedding_headers, json=embedding_payload)
     return embedding_response.json()["data"][0]["embedding"]
+
+def cosine_similarity(vec_a, vec_b):
+    dot_product = sum(a * b for a, b in zip(vec_a, vec_b))
+    norm_a = sum(a * a for a in vec_a) ** 0.5
+    norm_b = sum(b * b for b in vec_b) ** 0.5
+    return dot_product / (norm_a * norm_b)
+
 app = FastAPI()
 @app.get("/")
 async def root():
