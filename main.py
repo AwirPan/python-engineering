@@ -36,10 +36,14 @@ async def ask(ask_request: AskRequest):
     question_embedding = get_embedding(ask_request.question)
     similarity_scores = [cosine_similarity(question_embedding, embedding) for embedding in knowledge_embeddings]
     top_k=2
+    score_threshold = 0.5
     scored_lines = sorted(zip(similarity_scores, knowledge_lines), reverse=True)
-    top_lines = [line for score, line in scored_lines[:top_k]]
-    retrieved_context = "\n".join(top_lines)
-    content = retrieved_context + "\n" + ask_request.question
+    top_lines = [line for score, line in scored_lines[:top_k] if score >= score_threshold]
+    if top_lines:
+        retrieved_context = "\n".join(top_lines)
+        content = retrieved_context + "\n" + ask_request.question
+    else:
+        content = ask_request.question
     messages = ask_request.history + [{"role": "user", "content": content}]
     payload = {"model": "deepseek-flash", "messages": messages}
     response=requests.post(api_url, headers=headers, json=payload)
