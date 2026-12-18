@@ -25,6 +25,7 @@ def cosine_similarity(vec_a, vec_b):
     return dot_product / (norm_a * norm_b)
 
 knowledge_embeddings = [get_embedding(line) for line in knowledge_lines]
+SYSTEM_PROMPT="要求只依据提供的资料回答，资料没提到就直说不知道，不要自行推测或编造"
 app = FastAPI()
 
 class AskRequest(BaseModel):
@@ -45,7 +46,7 @@ async def ask(ask_request: AskRequest):
     else:
         content = ask_request.question
     messages = ask_request.history + [{"role": "user", "content": content}]
-    payload = {"model": "deepseek-flash", "messages": messages}
+    payload = {"model": "deepseek-flash", "messages": [{"role": "system", "content": SYSTEM_PROMPT}] + messages}
     response=requests.post(api_url, headers=headers, json=payload)
     if response.status_code != 200:
         raise HTTPException(status_code=502, detail="模型请求失败，状态码：" + str(response.status_code))
