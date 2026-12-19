@@ -25,7 +25,7 @@ def cosine_similarity(vec_a, vec_b):
     return dot_product / (norm_a * norm_b)
 
 knowledge_embeddings = [get_embedding(line) for line in knowledge_lines]
-SYSTEM_PROMPT="要求只依据提供的资料回答，资料没提到就直说不知道，不要自行推测或编造"
+SYSTEM_PROMPT="如果提供了资料，就只依据资料回答，资料没提到就直说不知道，不要自行推测或编造；如果没有提供资料，就按常识正常回答"
 app = FastAPI()
 
 class AskRequest(BaseModel):
