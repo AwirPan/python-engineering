@@ -52,7 +52,7 @@ async def ask(ask_request: AskRequest):
         raise HTTPException(status_code=502, detail="模型请求失败，状态码：" + str(response.status_code))
     answer=response.json()["choices"][0]["message"]["content"]
     updated_messages = messages + [{"role": "assistant", "content": answer}]
-    return {"answer": answer, "history": updated_messages}
+    return {"answer": answer, "history": updated_messages,"sources":top_lines}
 
 @app.get("/chat", response_class=HTMLResponse)
 async def chat_page():
@@ -76,7 +76,8 @@ sendButton.addEventListener("click", async () => {
         body: JSON.stringify({question: questionInput.value, history: conversationHistory})
     });
     const data = await response.json();
-    answerBox.textContent += "问：" + questionInput.value + "\\n答：" + data.answer + "\\n\\n";
+    const sourcesText = data.sources && data.sources.length > 0 ? data.sources.join("；") : "（本轮未使用资料）";
+    answerBox.textContent += "问：" + questionInput.value + "\\n答：" + data.answer + "\\n参考：" + sourcesText + "\\n\\n";
     if (data.history) {
         conversationHistory = data.history;
     }

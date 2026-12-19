@@ -64,11 +64,16 @@ FastAPI 学习与练习用仓库。把之前 `rag-demo` 里的知识库问答搬
   "history": [
     {"role": "user", "content": "内部项目代号 蓝隼-7。\n内部项目代号是什么"},
     {"role": "assistant", "content": "蓝隼-7。"}
-  ]
+  ],
+  "sources": ["内部项目代号 蓝隼-7。"]
 }
 ```
 
 上面是实际跑出来的结果：这一问只有「内部项目代号 蓝隼-7。」过了 0.5 的门槛，所以 `content` 里只有一条资料，不是固定两条。
+
+- `answer`：模型回答。
+- `history`：更新后的完整对话，下一轮原样带回。
+- `sources`：本轮真正拼进 `content` 的资料行，零命中时是空数组。它和 `history[0]["content"]` 前面的资料部分完全一致，不是另算一份，用来交代回答的依据。
 
 处理流程：
 
@@ -77,7 +82,7 @@ FastAPI 学习与练习用仓库。把之前 `rag-demo` 里的知识库问答搬
 3. 把分数和原文配对后按分数降序排，先取前 `top_k`（当前 2）条，再用 `score_threshold`（当前 0.5）过滤，得到 `top_lines`。
 4. `top_lines` 非空时，用换行拼成 `retrieved_context` 放在问题前面组成 `content`；为空则不带资料，`content` 就是原问题。再拼上 `history` 组成纯对话的 `messages`。
 5. 发请求时，在 `payload` 的 `messages` 前面临时拼一条 `role: system` 的规则消息（见下节），用 `requests.post` 调 DeepSeek 的 `chat/completions`；非 200 时抛 502，错误信息里带上游状态码。
-6. 从 `choices[0]["message"]["content"]` 取回答，追加成一条 `assistant` 消息，作为新的 `history` 一起返回。
+6. 从 `choices[0]["message"]["content"]` 取回答，追加成一条 `assistant` 消息；把 `answer`、新的 `history` 和 `sources`（即 `top_lines`）一起返回。
 
 ## 向量检索是怎么做的
 
@@ -121,7 +126,9 @@ FastAPI 学习与练习用仓库。把之前 `rag-demo` 里的知识库问答搬
 
 ## `/chat` 页面
 
-`/chat` 返回一段 HTML，包含输入框、提问按钮和回答区。页面里的脚本做三件事：点按钮时用 `fetch` 向 `/ask` 发 POST，请求体带上输入框内容和 `conversationHistory`；拿到响应后把「问：… 答：…」追加到回答区；把响应里的 `history` 存下来供下一轮用。
+`/chat` 返回一段 HTML，包含输入框、提问按钮和回答区。页面里的脚本做三件事：点按钮时用 `fetch` 向 `/ask` 发 POST，请求体带上输入框内容和 `conversationHistory`；拿到响应后把「问：… 答：… 参考：…」追加到回答区；把响应里的 `history` 存下来供下一轮用。
+
+「参考：」那行由 `sourcesText` 拼出：`sources` 非空就用 `；` 把资料行连起来，为空则显示「（本轮未使用资料）」，所以页面上能直接看出这一轮检索有没有带资料。
 
 回答区用 `textContent` 写入而不是 `innerHTML`，避免模型返回的内容被当 HTML 执行；容器设了 `white-space: pre-wrap`，换行才会真的显示成换行。
 
@@ -135,6 +142,8 @@ FastAPI 学习与练习用仓库。把之前 `rag-demo` 里的知识库问答搬
 - 每次请求都在等模型返回，接口没有设超时，模型慢的时候页面会一直等。
 - 页面上的回答原样显示模型返回的文本，Markdown 的 `**` 粗体标记会直接露出来；空输入点提问会显示 `undefined`。
 - 启动时建索引的代码在模块顶层，密钥失效或断网会让服务直接起不来，不像 `/ask` 里那样有 502 兜底。
+- `sources` 只是整行原文，不是段落级引用，回答里也没有引用标记；要真正溯源还得做切块、编号和在回答里标注出处。
+- `SYSTEM_PROMPT` 要求「只依据提供的资料回答」，所以零命中不带资料时，模型连「1+1等于几」这类常识问题也会答「资料里没提到，我不知道」；这是提示词措辞太绝对带来的，不是检索出错。
 - `main.py` 里所有代码都在一个文件，练习够用，项目变大后需要拆分。
 
 ## 提交习惯
