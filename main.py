@@ -25,7 +25,7 @@ def cosine_similarity(vec_a, vec_b):
     return dot_product / (norm_a * norm_b)
 
 knowledge_embeddings = [get_embedding(line) for line in knowledge_lines]
-SYSTEM_PROMPT="如果提供了资料，就只依据资料回答，资料没提到就直说不知道，不要自行推测或编造；如果没有提供资料，就按常识正常回答"
+SYSTEM_PROMPT="如果提供了资料，就只依据资料回答，并在回答中用资料前面的编号标注来源，例如 [1]；资料没提到就直说不知道，不要自行推测或编造；如果没有提供资料，就按常识正常回答"
 app = FastAPI()
 
 class AskRequest(BaseModel):
@@ -77,7 +77,7 @@ sendButton.addEventListener("click", async () => {
         body: JSON.stringify({question: questionInput.value, history: conversationHistory})
     });
     const data = await response.json();
-    const sourcesText = data.sources && data.sources.length > 0 ? data.sources.join("；") : "（本轮未使用资料）";
+    const sourcesText = data.sources && data.sources.length > 0 ? data.sources.map((source, index) => "[" + (index + 1) + "] " + source).join("；") : "（本轮未使用资料）";
     answerBox.textContent += "问：" + questionInput.value + "\\n答：" + data.answer + "\\n参考：" + sourcesText + "\\n\\n";
     if (data.history) {
         conversationHistory = data.history;
