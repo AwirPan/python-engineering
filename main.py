@@ -10,6 +10,7 @@ embedding_api_key = os.getenv("SILICONFLOW_API_KEY")
 embedding_url = "https://api.siliconflow.cn/v1/embeddings"
 embedding_headers = {"Authorization": "Bearer " + embedding_api_key}
 api_url = "https://api.deepseek.com/chat/completions"
+REQUEST_TIMEOUT_SECONDS = 30
 headers = {"Authorization": "Bearer " + api_key}
 knowledge_lines = open("knowledge.txt", encoding="utf-8").read().splitlines()
 
@@ -48,7 +49,10 @@ async def ask(ask_request: AskRequest):
         content = ask_request.question
     messages = ask_request.history + [{"role": "user", "content": content}]
     payload = {"model": "deepseek-flash", "messages": [{"role": "system", "content": SYSTEM_PROMPT}] + messages}
-    response=requests.post(api_url, headers=headers, json=payload)
+    try:
+        response = requests.post(api_url, headers=headers, json=payload, timeout=REQUEST_TIMEOUT_SECONDS)
+    except requests.exceptions.Timeout:
+        raise HTTPException(status_code=504, detail="模型请求超时，请稍后重试")
     if response.status_code != 200:
         raise HTTPException(status_code=502, detail="模型请求失败，状态码：" + str(response.status_code))
     answer=response.json()["choices"][0]["message"]["content"]
@@ -77,6 +81,11 @@ sendButton.addEventListener("click", async () => {
         body: JSON.stringify({question: questionInput.value, history: conversationHistory})
     });
     const data = await response.json();
+    if (!response.ok) {
+        answerBox.textContent += "问：" + questionInput.value + "\\n答：请求失败（" + response.status + "）：" + (data.detail || "未知错误") + "\\n\\n";
+        questionInput.value = "";
+        return;
+    }
     const sourcesText = data.sources && data.sources.length > 0 ? data.sources.map((source, index) => "[" + (index + 1) + "] " + source).join("；") : "（本轮未使用资料）";
     answerBox.textContent += "问：" + questionInput.value + "\\n答：" + data.answer + "\\n参考：" + sourcesText + "\\n\\n";
     if (data.history) {
