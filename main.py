@@ -41,7 +41,8 @@ async def ask(ask_request: AskRequest):
     scored_lines = sorted(zip(similarity_scores, knowledge_lines), reverse=True)
     top_lines = [line for score, line in scored_lines[:top_k] if score >= score_threshold]
     if top_lines:
-        retrieved_context = "\n".join(top_lines)
+        numbered_lines = ["[" + str(line_number) + "] " + line for line_number, line in enumerate(top_lines, start=1)]
+        retrieved_context = "\n".join(numbered_lines)
         content = retrieved_context + "\n" + ask_request.question
     else:
         content = ask_request.question
