@@ -2,6 +2,7 @@ from fastapi import FastAPI,Path,Query,HTTPException
 from pydantic import BaseModel,Field
 from fastapi.responses import HTMLResponse
 import os
+from typing import Literal
 import requests
 from dotenv import load_dotenv
 load_dotenv()
@@ -28,6 +29,10 @@ def cosine_similarity(vec_a, vec_b):
 knowledge_embeddings = [get_embedding(line) for line in knowledge_lines]
 SYSTEM_PROMPT="如果提供了资料，就只依据资料回答，并在回答中用资料前面的编号标注来源，例如 [1]；资料没提到就直说不知道，不要自行推测或编造；如果没有提供资料，就按常识正常回答"
 app = FastAPI()
+
+class ChatMessage(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str
 
 class AskRequest(BaseModel):
     question:str=Field(...,min_length=1,max_length=200,description="用户提问内容，长度 1-200 字")
