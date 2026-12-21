@@ -40,7 +40,7 @@ FastAPI 学习与练习用仓库。把之前 `rag-demo` 里的知识库问答搬
 | POST | `/ask` | 问答接口，带向量检索和多轮上下文 | JSON 体 |
 | GET | `/chat` | 对话页面（HTML） | 无 |
 
-`/docs` 是 FastAPI 自动生成的接口文档，参数约束、必填项、说明都在里面，调接口不用手写测试代码。测 `/ask` 时点 `Try it out`，把 Request body 整框换成 `{"question": "代号叫什么"}` 即可；自动生成的 `additionalProps` 示例占位要删掉，否则 `history` 里会混入一条没有 `role`/`content` 的消息，DeepSeek 返回 422、接口转成 502。
+`/docs` 是 FastAPI 自动生成的接口文档，参数约束、必填项、说明都在里面，调接口不用手写测试代码。测 `/ask` 时点 `Try it out`，把 Request body 整框换成 `{"question": "代号叫什么"}` 即可；自动生成的 `additionalProps` 示例占位要删掉，否则 `history` 里会混入一条没有 `role`/`content` 的消息，现在会被 `ChatMessage` 的校验直接挡成 422（以前是混进上游请求，DeepSeek 返回 422、接口再转成 502）。
 
 ## `/ask` 的用法
 
@@ -54,7 +54,7 @@ FastAPI 学习与练习用仓库。把之前 `rag-demo` 里的知识库问答搬
 ```
 
 - `question`：必填，1-200 字。
-- `history`：可选，之前的对话记录，每项是 `{"role": "user" 或 "assistant", "content": "..."}`，不传默认空列表。只校验是不是字典列表，不校验字典里有没有 `role` 和 `content`。
+- `history`：可选，之前的对话记录，每项是 `{"role": "user" 或 "assistant", "content": "..."}`，不传默认空列表。类型写成 `list[ChatMessage]`，由 Pydantic 模型校验：`role` 只能是 `user` 或 `assistant`（`Literal` 枚举），`content` 必须是字符串，缺字段或取值不对直接 422，不用在函数里自己写判断。服务端会先用 `history_messages` 把模型对象转成 dict 列表再拼进 `messages`，因为 `requests.post(json=...)` 不认识 Pydantic 对象。
 
 响应：
 
@@ -80,7 +80,7 @@ FastAPI 学习与练习用仓库。把之前 `rag-demo` 里的知识库问答搬
 1. `get_embedding(question)` 把问题变成 1024 维向量；服务启动时已用同样的函数把 7 行知识库各转一次，存在 `knowledge_embeddings` 里，两个列表下标对齐。这次调用被 `try` 包住，`requests.exceptions.Timeout` 转成 504「问题向量化超时，请稍后重试」。
 2. 用 `cosine_similarity` 逐条算问题向量与知识库向量的余弦相似度，得到 `similarity_scores`。
 3. 把分数和原文配对后按分数降序排，先取前 `top_k`（当前 2）条，再用 `score_threshold`（当前 0.5）过滤，得到 `top_lines`。
-4. `top_lines` 非空时，先用 `enumerate(top_lines, start=1)` 给每行加 `[1] [2]` 前缀得到 `numbered_lines`，再用换行拼成 `retrieved_context` 放在问题前面组成 `content`；为空则不带资料，`content` 就是原问题。再拼上 `history` 组成纯对话的 `messages`。
+4. `top_lines` 非空时，先用 `enumerate(top_lines, start=1)` 给每行加 `[1] [2]` 前缀得到 `numbered_lines`，再用换行拼成 `retrieved_context` 放在问题前面组成 `content`；为空则不带资料，`content` 就是原问题。再用 `history_messages` 把 `ChatMessage` 对象列表转成 dict 列表，拼上本轮问题组成纯对话的 `messages`。
 5. 发请求时，在 `payload` 的 `messages` 前面临时拼一条 `role: system` 的规则消息（见下节），用 `requests.post` 调 DeepSeek 的 `chat/completions`，并传 `timeout=REQUEST_TIMEOUT_SECONDS`（当前 30 秒）；`requests.exceptions.Timeout` 被接住后转成 504「模型请求超时，请稍后重试」，非 200 时抛 502，错误信息里带上游状态码。两处 504 文案不同，看错误就能分清卡在向量化还是生成。
 6. 从 `choices[0]["message"]["content"]` 取回答，追加成一条 `assistant` 消息；把 `answer`、新的 `history` 和 `sources`（即 `top_lines`）一起返回。
 
@@ -132,7 +132,7 @@ FastAPI 学习与练习用仓库。把之前 `rag-demo` 里的知识库问答搬
 - 下一次请求把上次返回的 `history` 原样带上，服务端在它后面拼上新的问题，一起发给模型，所以模型能看到前面说过什么。
 - 前端页面里用 `conversationHistory` 这个变量存这份历史，每轮拿响应里的 `history` 整个替换掉。
 
-好处是服务重启不丢历史、不用处理多用户并发和清理；代价是请求体随轮数变长，而且服务端信任调用方传来的 `history` 内容（只校验类型，不校验里面写了什么），目前是自用小项目，暂时不处理。
+好处是服务重启不丢历史、不用处理多用户并发和清理；代价是请求体随轮数变长。`history` 的结构现在由 `ChatMessage` 校验，但只管 `role` 取值和 `content` 类型，内容是不是真实发生过的对话仍无法判断，调用方完全可以伪造一份；目前是自用小项目，暂时不处理。
 
 ## `/chat` 页面
 
@@ -140,7 +140,7 @@ FastAPI 学习与练习用仓库。把之前 `rag-demo` 里的知识库问答搬
 
 「参考：」那行由 `sourcesText` 拼出：`sources` 非空就先给每行加上 `[1] [2]` 编号、再用 `；` 连起来，为空则显示「（本轮未使用资料）」，所以页面上能直接看出这一轮检索有没有带资料、以及第几条是哪条。编号用 `map((source, index) => ...)` 加，`index + 1` 和后端 `enumerate(..., start=1)` 对齐。
 
-`fetch` 和 `response.json()` 一起放在 `try` 里：连不上服务、或响应体不是 JSON（比如 FastAPI 未捕获异常返回的 500），都会在 `catch` 里显示「答：请求失败（没拿到服务响应）」并 `return`。拿到响应后先用 `response.ok` 判一次：为假就显示「答：请求失败（状态码）：detail」并 `return`，不再往下读 `data.answer`、`data.history`、`data.sources`。`detail` 取不到时兜底显示「未知错误」。所以 502、504 这类错误在页面上是一句人话，而不是 `undefined`；两处错误分支也都不会更新 `conversationHistory`。
+`fetch` 和 `response.json()` 一起放在 `try` 里：连不上服务、或响应体不是 JSON（比如 FastAPI 未捕获异常返回的 500），都会在 `catch` 里显示「答：请求失败（没拿到服务响应）」并 `return`。拿到响应后先用 `response.ok` 判一次：为假就显示「答：请求失败（状态码）：detail」并 `return`，不再往下读 `data.answer`、`data.history`、`data.sources`。`detail` 可能是数组（Pydantic 校验失败时每项带 `msg`），先用 `detailText` 把各条的 `msg` 用 `；` 连成一行文字再显示；取不到时兜底显示「未知错误」。所以 502、504 这类错误在页面上是一句人话，而不是 `undefined`；两处错误分支也都不会更新 `conversationHistory`。
 
 回答区用 `textContent` 写入而不是 `innerHTML`，避免模型返回的内容被当 HTML 执行；容器设了 `white-space: pre-wrap`，换行才会真的显示成换行。
 

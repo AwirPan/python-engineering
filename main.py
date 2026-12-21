@@ -36,7 +36,7 @@ class ChatMessage(BaseModel):
 
 class AskRequest(BaseModel):
     question:str=Field(...,min_length=1,max_length=200,description="用户提问内容，长度 1-200 字")
-    history: list[dict] = Field(default_factory=list, description="之前的对话记录，每项含 role 和 content")
+    history: list[ChatMessage] = Field(default_factory=list, description="之前的对话记录，每项含 role 和 content")
 
 @app.post("/ask")
 async def ask(ask_request: AskRequest):
@@ -55,7 +55,8 @@ async def ask(ask_request: AskRequest):
         content = retrieved_context + "\n" + ask_request.question
     else:
         content = ask_request.question
-    messages = ask_request.history + [{"role": "user", "content": content}]
+    history_messages = [{"role": message.role, "content": message.content} for message in ask_request.history]
+    messages = history_messages + [{"role": "user", "content": content}]
     payload = {"model": "deepseek-flash", "messages": [{"role": "system", "content": SYSTEM_PROMPT}] + messages}
     try:
         response = requests.post(api_url, headers=headers, json=payload, timeout=REQUEST_TIMEOUT_SECONDS)
@@ -98,7 +99,8 @@ sendButton.addEventListener("click", async () => {
         return;
     }
     if (!response.ok) {
-        answerBox.textContent += "问：" + questionInput.value + "\\n答：请求失败（" + response.status + "）：" + (data.detail || "未知错误") + "\\n\\n";
+        const detailText = Array.isArray(data.detail) ? data.detail.map(item => item.msg || JSON.stringify(item)).join("；") : (data.detail || "未知错误");
+        answerBox.textContent += "问：" + questionInput.value + "\\n答：请求失败（" + response.status + "）：" + detailText + "\\n\\n";
         questionInput.value = "";
         return;
     }
