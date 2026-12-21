@@ -77,11 +77,11 @@ FastAPI 学习与练习用仓库。把之前 `rag-demo` 里的知识库问答搬
 
 处理流程：
 
-1. `get_embedding(question)` 把问题变成 1024 维向量；服务启动时已用同样的函数把 7 行知识库各转一次，存在 `knowledge_embeddings` 里，两个列表下标对齐。
+1. `get_embedding(question)` 把问题变成 1024 维向量；服务启动时已用同样的函数把 7 行知识库各转一次，存在 `knowledge_embeddings` 里，两个列表下标对齐。这次调用被 `try` 包住，`requests.exceptions.Timeout` 转成 504「问题向量化超时，请稍后重试」。
 2. 用 `cosine_similarity` 逐条算问题向量与知识库向量的余弦相似度，得到 `similarity_scores`。
 3. 把分数和原文配对后按分数降序排，先取前 `top_k`（当前 2）条，再用 `score_threshold`（当前 0.5）过滤，得到 `top_lines`。
 4. `top_lines` 非空时，先用 `enumerate(top_lines, start=1)` 给每行加 `[1] [2]` 前缀得到 `numbered_lines`，再用换行拼成 `retrieved_context` 放在问题前面组成 `content`；为空则不带资料，`content` 就是原问题。再拼上 `history` 组成纯对话的 `messages`。
-5. 发请求时，在 `payload` 的 `messages` 前面临时拼一条 `role: system` 的规则消息（见下节），用 `requests.post` 调 DeepSeek 的 `chat/completions`，并传 `timeout=REQUEST_TIMEOUT_SECONDS`（当前 30 秒）；`requests.exceptions.Timeout` 被接住后转成 504「模型请求超时，请稍后重试」，非 200 时抛 502，错误信息里带上游状态码。
+5. 发请求时，在 `payload` 的 `messages` 前面临时拼一条 `role: system` 的规则消息（见下节），用 `requests.post` 调 DeepSeek 的 `chat/completions`，并传 `timeout=REQUEST_TIMEOUT_SECONDS`（当前 30 秒）；`requests.exceptions.Timeout` 被接住后转成 504「模型请求超时，请稍后重试」，非 200 时抛 502，错误信息里带上游状态码。两处 504 文案不同，看错误就能分清卡在向量化还是生成。
 6. 从 `choices[0]["message"]["content"]` 取回答，追加成一条 `assistant` 消息；把 `answer`、新的 `history` 和 `sources`（即 `top_lines`）一起返回。
 
 ## 向量检索是怎么做的
@@ -89,6 +89,8 @@ FastAPI 学习与练习用仓库。把之前 `rag-demo` 里的知识库问答搬
 `get_embedding(text)` 调 `https://api.siliconflow.cn/v1/embeddings`，请求体是 `{"model": "BAAI/bge-m3", "input": text}`，取 `response.json()["data"][0]["embedding"]`。DeepSeek 官方 API 不提供 embedding 端点，所以"生成"和"向量化"分给两家服务。
 
 `cosine_similarity(vec_a, vec_b)` 用纯 Python 实现余弦相似度：点积除以两个向量模长之积，值在 -1 到 1 之间，越接近 1 说明两段文本语义越接近。返回值不是概率也不是正确率，只是两个 1024 维向量夹角的余弦。
+
+一个设计选择：超时异常**不在 `get_embedding` 里转成 `HTTPException`**，只让它往上冒，由 `/ask` 接住翻译。因为这个函数还被模块顶层建索引时调用，那里没有请求上下文，抛 `HTTPException` 只会变成一个普通异常对象、服务起不来且报错莫名。翻译权交给有请求上下文的调用方。
 
 实测分数分布（问题 → 最高分的那条知识）：
 
@@ -138,7 +140,7 @@ FastAPI 学习与练习用仓库。把之前 `rag-demo` 里的知识库问答搬
 
 「参考：」那行由 `sourcesText` 拼出：`sources` 非空就先给每行加上 `[1] [2]` 编号、再用 `；` 连起来，为空则显示「（本轮未使用资料）」，所以页面上能直接看出这一轮检索有没有带资料、以及第几条是哪条。编号用 `map((source, index) => ...)` 加，`index + 1` 和后端 `enumerate(..., start=1)` 对齐。
 
-拿到响应后先用 `response.ok` 判一次：为假就显示「答：请求失败（状态码）：detail」并 `return`，不再往下读 `data.answer`、`data.history`、`data.sources`。`detail` 取不到时兜底显示「未知错误」。所以 502、504 这类错误在页面上是一句人话，而不是 `undefined`。
+`fetch` 和 `response.json()` 一起放在 `try` 里：连不上服务、或响应体不是 JSON（比如 FastAPI 未捕获异常返回的 500），都会在 `catch` 里显示「答：请求失败（没拿到服务响应）」并 `return`。拿到响应后先用 `response.ok` 判一次：为假就显示「答：请求失败（状态码）：detail」并 `return`，不再往下读 `data.answer`、`data.history`、`data.sources`。`detail` 取不到时兜底显示「未知错误」。所以 502、504 这类错误在页面上是一句人话，而不是 `undefined`；两处错误分支也都不会更新 `conversationHistory`。
 
 回答区用 `textContent` 写入而不是 `innerHTML`，避免模型返回的内容被当 HTML 执行；容器设了 `white-space: pre-wrap`，换行才会真的显示成换行。
 
@@ -149,7 +151,7 @@ FastAPI 学习与练习用仓库。把之前 `rag-demo` 里的知识库问答搬
 - 阈值只挡得住明显无关的，挡不住擦边的：「谁在负责这个项目」带进去的 2 条资料里，「立项日期」并不相干（分数 0.5141 刚过线）。它是分数下限，不是语义判断。
 - 向量检索不是万能的：「南京有什么好吃的」拿到 0.4914，因为「南京」也出现在办公地点那条里，词面重合会抬高分数；这次刚好被 0.5 挡住。
 - 分数不是普适标尺：换 embedding 模型、换知识库内容，整体分数会漂移，0.5 只是拿当前 7 行数据试出来的经验值，换数据要重测。
-- 只有 `/ask` 调 DeepSeek 那次请求设了 30 秒超时并转成 504；`get_embedding` 里的请求和启动时建索引的 7 次请求都没有超时，卡住时仍会一直等。另外 `timeout` 管的是连接和两次收数据之间的等待，不是整个请求的硬上限。
+- 三处 `requests.post`（启动建索引 7 次、`/ask` 向量化、`/ask` 生成）共用 `REQUEST_TIMEOUT_SECONDS`（当前 30 秒），`/ask` 里的两次各有 504 兜底；启动时那 7 次没有兜底，卡住服务直接起不来。`timeout` 管的是连接和两次收数据之间的等待，不是整个请求的硬上限。另外因为共用一份预算，「问题向量化超时」这条 504 分支没法单独稳定触发，目前只做过代码走查和正常路径回归。
 - 页面上的回答原样显示模型返回的文本，Markdown 的 `**` 粗体标记会直接露出来；空输入点提问会显示 `undefined`。
 - 启动时建索引的代码在模块顶层，密钥失效或断网会让服务直接起不来，不像 `/ask` 里那样有 502/504 兜底。
 - `sources` 只是整行原文，编号也是按整行给的，不是段落级引用；回答里的 `[1]` 靠 prompt 要求，模型可能漏标或标错，没有代码校验。要真做到精确溯源还得做切块，让引用落到段落级。

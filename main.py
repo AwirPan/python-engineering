@@ -16,7 +16,7 @@ knowledge_lines = open("knowledge.txt", encoding="utf-8").read().splitlines()
 
 def get_embedding(text):
     embedding_payload = {"model": "BAAI/bge-m3", "input": text}
-    embedding_response=requests.post(embedding_url, headers=embedding_headers, json=embedding_payload)
+    embedding_response=requests.post(embedding_url, headers=embedding_headers, json=embedding_payload, timeout=REQUEST_TIMEOUT_SECONDS)
     return embedding_response.json()["data"][0]["embedding"]
 
 def cosine_similarity(vec_a, vec_b):
@@ -35,7 +35,10 @@ class AskRequest(BaseModel):
 
 @app.post("/ask")
 async def ask(ask_request: AskRequest):
-    question_embedding = get_embedding(ask_request.question)
+    try:
+        question_embedding = get_embedding(ask_request.question)
+    except requests.exceptions.Timeout:
+        raise HTTPException(status_code=504, detail="问题向量化超时，请稍后重试")
     similarity_scores = [cosine_similarity(question_embedding, embedding) for embedding in knowledge_embeddings]
     top_k=2
     score_threshold = 0.5
@@ -75,12 +78,20 @@ const sendButton = document.getElementById("send");
 const answerBox = document.getElementById("answer");
 let conversationHistory = [];
 sendButton.addEventListener("click", async () => {
-    const response = await fetch("/ask", {
-        method: "POST",
-        headers: {"Content-Type": "application/json"},
-        body: JSON.stringify({question: questionInput.value, history: conversationHistory})
-    });
-    const data = await response.json();
+    let response;
+    let data;
+    try {
+        response = await fetch("/ask", {
+            method: "POST",
+            headers: {"Content-Type": "application/json"},
+            body: JSON.stringify({question: questionInput.value, history: conversationHistory})
+        });
+        data = await response.json();
+    } catch (error) {
+        answerBox.textContent += "问：" + questionInput.value + "\\n答：请求失败（没拿到服务响应）\\n\\n";
+        questionInput.value = "";
+        return;
+    }
     if (!response.ok) {
         answerBox.textContent += "问：" + questionInput.value + "\\n答：请求失败（" + response.status + "）：" + (data.detail || "未知错误") + "\\n\\n";
         questionInput.value = "";
