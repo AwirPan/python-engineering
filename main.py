@@ -18,6 +18,7 @@ knowledge_lines = open("knowledge.txt", encoding="utf-8").read().splitlines()
 def get_embedding(text):
     embedding_payload = {"model": "BAAI/bge-m3", "input": text}
     embedding_response=requests.post(embedding_url, headers=embedding_headers, json=embedding_payload, timeout=REQUEST_TIMEOUT_SECONDS)
+    embedding_response.raise_for_status()
     return embedding_response.json()["data"][0]["embedding"]
 
 def cosine_similarity(vec_a, vec_b):
