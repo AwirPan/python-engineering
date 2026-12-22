@@ -48,6 +48,8 @@ async def ask(ask_request: AskRequest):
         question_embedding = get_embedding(ask_request.question)
     except requests.exceptions.Timeout:
         raise HTTPException(status_code=504, detail="问题向量化超时，请稍后重试")
+    except requests.exceptions.RequestException:
+        raise HTTPException(status_code=502, detail="问题向量化失败，请稍后重试")
     similarity_scores = [cosine_similarity(question_embedding, embedding) for embedding in knowledge_embeddings]
     top_k=2
     score_threshold = 0.5
