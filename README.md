@@ -81,7 +81,7 @@ FastAPI 学习与练习用仓库。把之前 `rag-demo` 里的知识库问答搬
 2. 用 `cosine_similarity` 逐条算问题向量与知识库向量的余弦相似度，得到 `similarity_scores`。
 3. 把分数和原文配对后按分数降序排，先取前 `top_k`（当前 2）条，再用 `score_threshold`（当前 0.5）过滤，得到 `top_lines`。
 4. `top_lines` 非空时，先用 `enumerate(top_lines, start=1)` 给每行加 `[1] [2]` 前缀得到 `numbered_lines`，再用换行拼成 `retrieved_context` 放在问题前面组成 `content`；为空则不带资料，`content` 就是原问题。再用 `history_messages` 把 `ChatMessage` 对象列表转成 dict 列表，拼上本轮问题组成纯对话的 `messages`。
-5. 发请求时，在 `payload` 的 `messages` 前面临时拼一条 `role: system` 的规则消息（见下节），用 `requests.post` 调 DeepSeek 的 `chat/completions`，并传 `timeout=REQUEST_TIMEOUT_SECONDS`（当前 30 秒）；`requests.exceptions.Timeout` 被接住后转成 504「模型请求超时，请稍后重试」，其余 `RequestException`（DNS 解析失败、连接重置、SSL 错误等）转 502「模型请求失败，请稍后重试」，非 200 时也抛 502 但文案带上游状态码——两条 502 靠有没有「状态码」区分「上游回了错」还是「根本没连上」。两处 504 文案不同，看错误就能分清卡在向量化还是生成。
+5. 发请求时，在 `payload` 的 `messages` 前面临时拼一条 `role: system` 的规则消息（见下节），用 `requests.post` 调 DeepSeek 的 `chat/completions`，并传 `timeout=REQUEST_TIMEOUT_SECONDS`（当前 30 秒）；`requests.exceptions.Timeout` 被接住后转成 504「模型请求超时，请稍后重试」，其余 `RequestException`（DNS 解析失败、连接重置、SSL 错误等）转 502「模型请求失败，请稍后重试」，非 200 时也抛 502 但文案带上游状态码；即使 200，取 `answer` 那行也用 `try` 包住 `(ValueError, KeyError, IndexError, TypeError)`，响应体不是预期结构时转 502「模型返回格式异常，请稍后重试」——三类 502 靠文案区分（带「状态码」/不带/「格式异常」），只捕这四类、不用 `except Exception`，避免掩盖代码自身的错误。两处 504 文案不同，看错误就能分清卡在向量化还是生成。
 6. 从 `choices[0]["message"]["content"]` 取回答，追加成一条 `assistant` 消息；把 `answer`、新的 `history` 和 `sources`（即 `top_lines`）一起返回。
 
 ## 向量检索是怎么做的
@@ -151,7 +151,7 @@ FastAPI 学习与练习用仓库。把之前 `rag-demo` 里的知识库问答搬
 - 阈值只挡得住明显无关的，挡不住擦边的：「谁在负责这个项目」带进去的 2 条资料里，「立项日期」并不相干（分数 0.5141 刚过线）。它是分数下限，不是语义判断。
 - 向量检索不是万能的：「南京有什么好吃的」拿到 0.4914，因为「南京」也出现在办公地点那条里，词面重合会抬高分数；这次刚好被 0.5 挡住。
 - 分数不是普适标尺：换 embedding 模型、换知识库内容，整体分数会漂移，0.5 只是拿当前 7 行数据试出来的经验值，换数据要重测。
-- 三处 `requests.post`（启动建索引 7 次、`/ask` 向量化、`/ask` 生成）共用 `REQUEST_TIMEOUT_SECONDS`（当前 30 秒）。`/ask` 向量化那次：超时 504、其它 `RequestException` 502；生成那次：超时 504、其它 `RequestException` 与上游非 200 都是 502（靠文案区分）。启动时那 7 次没有 HTTP 兜底（没有请求可回），`RequestException` 统一包成 `RuntimeError` 提示但服务仍起不来。`timeout` 管的是连接和两次收数据之间的等待，不是整个请求的硬上限。另外因为共用一份预算，「问题向量化超时」这条 504 分支没法单独稳定触发，目前只做过代码走查和正常路径回归；向量化的 502 分支同样难以稳定触发（密钥错会在启动阶段就被 `raise_for_status()` 拦成 `RuntimeError`）；生成那次的 `RequestException` → 502 分支可以把 `api_url` 临时换成不存在的域名来实测。
+- 三处 `requests.post`（启动建索引 7 次、`/ask` 向量化、`/ask` 生成）共用 `REQUEST_TIMEOUT_SECONDS`（当前 30 秒）。`/ask` 向量化那次：超时 504、其它 `RequestException` 502；生成那次：超时 504，其它 `RequestException`、上游非 200、200 但响应结构异常都归 502（靠文案区分）。启动时那 7 次没有 HTTP 兜底（没有请求可回），`RequestException` 统一包成 `RuntimeError` 提示但服务仍起不来。`timeout` 管的是连接和两次收数据之间的等待，不是整个请求的硬上限。另外因为共用一份预算，「问题向量化超时」这条 504 分支没法单独稳定触发，目前只做过代码走查和正常路径回归；向量化的 502 分支同样难以稳定触发（密钥错会在启动阶段就被 `raise_for_status()` 拦成 `RuntimeError`）；生成那次的 `RequestException` → 502 分支可以把 `api_url` 临时换成不存在的域名来实测；「模型返回格式异常」这条 502 真实上游不会返回，只能代码走查或临时写 `response._content` mock。
 - 页面上的回答原样显示模型返回的文本，Markdown 的 `**` 粗体标记会直接露出来；空输入现在由 Pydantic 挡成 422 并在页面显示人话提示，不再是 `undefined`。
 - 启动时建索引的代码在模块顶层，密钥失效、断网或超时会抛 `RuntimeError` 并让服务直接起不来；中文提示只出现在终端/启动日志，服务没监听端口，前端无从显示（这是有意的快速失败，不做静默降级）。
 - `sources` 只是整行原文，编号也是按整行给的，不是段落级引用；回答里的 `[1]` 靠 prompt 要求，模型可能漏标或标错，没有代码校验。要真做到精确溯源还得做切块，让引用落到段落级。

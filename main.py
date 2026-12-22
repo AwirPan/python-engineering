@@ -72,7 +72,10 @@ async def ask(ask_request: AskRequest):
         raise HTTPException(status_code=502, detail="模型请求失败，请稍后重试")
     if response.status_code != 200:
         raise HTTPException(status_code=502, detail="模型请求失败，状态码：" + str(response.status_code))
-    answer=response.json()["choices"][0]["message"]["content"]
+    try:
+        answer = response.json()["choices"][0]["message"]["content"]
+    except (ValueError, KeyError, IndexError, TypeError):
+        raise HTTPException(status_code=502, detail="模型返回格式异常，请稍后重试")
     updated_messages = messages + [{"role": "assistant", "content": answer}]
     return {"answer": answer, "history": updated_messages,"sources":top_lines}
 
