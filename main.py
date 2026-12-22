@@ -26,7 +26,10 @@ def cosine_similarity(vec_a, vec_b):
     norm_b = sum(b * b for b in vec_b) ** 0.5
     return dot_product / (norm_a * norm_b)
 
-knowledge_embeddings = [get_embedding(line) for line in knowledge_lines]
+try:
+    knowledge_embeddings = [get_embedding(line) for line in knowledge_lines]
+except requests.exceptions.RequestException as error:
+    raise RuntimeError("启动建索引失败：向量化服务不可用或超时，检查 SILICONFLOW_API_KEY 和网络") from error
 SYSTEM_PROMPT="如果提供了资料，就只依据资料回答，并在回答中用资料前面的编号标注来源，例如 [1]；资料没提到就直说不知道，不要自行推测或编造；如果没有提供资料，就按常识正常回答"
 app = FastAPI()
 
