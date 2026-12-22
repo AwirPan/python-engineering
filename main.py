@@ -68,6 +68,8 @@ async def ask(ask_request: AskRequest):
         response = requests.post(api_url, headers=headers, json=payload, timeout=REQUEST_TIMEOUT_SECONDS)
     except requests.exceptions.Timeout:
         raise HTTPException(status_code=504, detail="模型请求超时，请稍后重试")
+    except requests.exceptions.RequestException:
+        raise HTTPException(status_code=502, detail="模型请求失败，请稍后重试")
     if response.status_code != 200:
         raise HTTPException(status_code=502, detail="模型请求失败，状态码：" + str(response.status_code))
     answer=response.json()["choices"][0]["message"]["content"]
