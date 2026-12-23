@@ -76,6 +76,10 @@ async def ask(ask_request: AskRequest):
         answer = response.json()["choices"][0]["message"]["content"]
     except (ValueError, KeyError, IndexError, TypeError):
         raise HTTPException(status_code=502, detail="模型返回格式异常，请稍后重试")
+    if not isinstance(answer, str):
+        raise HTTPException(status_code=502, detail="模型返回内容不是文本，请稍后重试")
+    if not answer.strip():
+        raise HTTPException(status_code=502, detail="模型返回内容为空，请稍后重试")
     updated_messages = messages + [{"role": "assistant", "content": answer}]
     return {"answer": answer, "history": updated_messages,"sources":top_lines}
 
