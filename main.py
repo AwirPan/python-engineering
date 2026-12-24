@@ -15,11 +15,12 @@ REQUEST_TIMEOUT_SECONDS = 30
 TOP_K = 2
 SCORE_THRESHOLD = 0.5
 GENERATION_MODEL = "deepseek-flash"
+EMBEDDING_MODEL = "BAAI/bge-m3"
 headers = {"Authorization": "Bearer " + api_key}
 knowledge_lines = open("knowledge.txt", encoding="utf-8").read().splitlines()
 
 def get_embedding(text):
-    embedding_payload = {"model": "BAAI/bge-m3", "input": text}
+    embedding_payload = {"model": EMBEDDING_MODEL, "input": text}
     embedding_response=requests.post(embedding_url, headers=embedding_headers, json=embedding_payload, timeout=REQUEST_TIMEOUT_SECONDS)
     embedding_response.raise_for_status()
     return embedding_response.json()["data"][0]["embedding"]
