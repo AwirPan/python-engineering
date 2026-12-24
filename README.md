@@ -79,7 +79,7 @@ FastAPI 学习与练习用仓库。把之前 `rag-demo` 里的知识库问答搬
 
 1. `get_embedding(question)` 把问题变成 1024 维向量；服务启动时已用同样的函数把 7 行知识库各转一次，存在 `knowledge_embeddings` 里，两个列表下标对齐。`get_embedding` 里在 `post` 之后先调 `raise_for_status()`，上游非 2xx 时才抛 `HTTPError`，不会往下 `.json()["data"]` 撞 `KeyError`。这次调用被 `try` 包住：`Timeout` 在前、转 504「问题向量化超时，请稍后重试」，其余 `RequestException`（如 401/429）转 502「问题向量化失败，请稍后重试」——`Timeout` 是 `RequestException` 的子类，顺序反过来 504 就永远走不到。
 2. 用 `cosine_similarity` 逐条算问题向量与知识库向量的余弦相似度，得到 `similarity_scores`。
-3. 把分数和原文配对后按分数降序排，先取前 `top_k`（当前 2）条，再用 `score_threshold`（当前 0.5）过滤，得到 `top_lines`。
+3. 把分数和原文配对后按分数降序排，先取前 `TOP_K`（当前 2）条，再用 `SCORE_THRESHOLD`（当前 0.5）过滤，得到 `top_lines`。这两个值是模块顶部配置区的常量，和 `REQUEST_TIMEOUT_SECONDS` 放在一起，调检索行为不用进 `/ask` 里找；原来的局部 `top_k`、`score_threshold` 已挪上来改成全大写，函数里直接引用、不用 `global`。
 4. `top_lines` 非空时，先用 `enumerate(top_lines, start=1)` 给每行加 `[1] [2]` 前缀得到 `numbered_lines`，再用换行拼成 `retrieved_context` 放在问题前面组成 `content`；为空则不带资料，`content` 就是原问题。再用 `history_messages` 把 `ChatMessage` 对象列表转成 dict 列表，拼上本轮问题组成纯对话的 `messages`。
 5. 发请求时，在 `payload` 的 `messages` 前面临时拼一条 `role: system` 的规则消息（见下节），用 `requests.post` 调 DeepSeek 的 `chat/completions`，并传 `timeout=REQUEST_TIMEOUT_SECONDS`（当前 30 秒）；`requests.exceptions.Timeout` 被接住后转成 504「模型请求超时，请稍后重试」，其余 `RequestException`（DNS 解析失败、连接重置、SSL 错误等）转 502「模型请求失败，请稍后重试」，非 200 时也抛 502 但文案带上游状态码；即使 200，取 `answer` 那行也用 `try` 包住 `(ValueError, KeyError, IndexError, TypeError)`，响应体不是预期结构时转 502「模型返回格式异常，请稍后重试」；取到 `answer` 后还有两条顺序固定的检查：先 `isinstance(answer, str)`，不是字符串（比如上游返回 `"content": null`）转 502「模型返回内容不是文本，请稍后重试」，避免把 `None` 写进 `history`、让下一轮被 `ChatMessage` 挡成 422，也避免后面 `.strip()` 抛 `AttributeError`；再 `answer.strip()`，空串或纯空白转 502「模型返回内容为空，请稍后重试」。两条顺序不能反，类型检查在前才有 `.strip()` 可调。五类 502 靠文案区分（带「状态码」/不带/「格式异常」/「不是文本」/「内容为空」），解析那行只捕那四类异常、不用 `except Exception`，避免掩盖代码自身的错误。两处 504 文案不同，看错误就能分清卡在向量化还是生成。
 6. 从 `choices[0]["message"]["content"]` 取回答，追加成一条 `assistant` 消息；把 `answer`、新的 `history` 和 `sources`（即 `top_lines`）一起返回。
@@ -104,7 +104,7 @@ FastAPI 学习与练习用仓库。把之前 `rag-demo` 里的知识库问答搬
 0.3798  1+1等于几           → 测试环境 内网 A 区 3 号机。
 ```
 
-「代号叫什么」不含「内部项目代号」这个标签，字面匹配必然零命中，但向量分数仍有 0.5552，这就是换成语义检索的价值。0.5 能把这两组分开，代码里已用 `score_threshold` 把这条线写进去了：低于它的条目一律不进 `content`，一条都没过就完全不带资料提问。
+「代号叫什么」不含「内部项目代号」这个标签，字面匹配必然零命中，但向量分数仍有 0.5552，这就是换成语义检索的价值。0.5 能把这两组分开，代码里已用配置区常量 `SCORE_THRESHOLD` 把这条线写进去了：低于它的条目一律不进 `content`，一条都没过就完全不带资料提问。
 
 ## 防幻觉：system 约束
 
