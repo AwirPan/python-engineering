@@ -14,6 +14,7 @@ api_url = "https://api.deepseek.com/chat/completions"
 REQUEST_TIMEOUT_SECONDS = 30
 TOP_K = 2
 SCORE_THRESHOLD = 0.5
+GENERATION_MODEL = "deepseek-flash"
 headers = {"Authorization": "Bearer " + api_key}
 knowledge_lines = open("knowledge.txt", encoding="utf-8").read().splitlines()
 
@@ -63,7 +64,7 @@ async def ask(ask_request: AskRequest):
         content = ask_request.question
     history_messages = [{"role": message.role, "content": message.content} for message in ask_request.history]
     messages = history_messages + [{"role": "user", "content": content}]
-    payload = {"model": "deepseek-flash", "messages": [{"role": "system", "content": SYSTEM_PROMPT}] + messages}
+    payload = {"model": GENERATION_MODEL, "messages": [{"role": "system", "content": SYSTEM_PROMPT}] + messages}
     try:
         response = requests.post(api_url, headers=headers, json=payload, timeout=REQUEST_TIMEOUT_SECONDS)
     except requests.exceptions.Timeout:
