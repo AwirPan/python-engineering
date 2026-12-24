@@ -12,6 +12,7 @@ embedding_url = "https://api.siliconflow.cn/v1/embeddings"
 embedding_headers = {"Authorization": "Bearer " + embedding_api_key}
 api_url = "https://api.deepseek.com/chat/completions"
 REQUEST_TIMEOUT_SECONDS = 30
+TOP_K = 2
 headers = {"Authorization": "Bearer " + api_key}
 knowledge_lines = open("knowledge.txt", encoding="utf-8").read().splitlines()
 
@@ -51,10 +52,9 @@ async def ask(ask_request: AskRequest):
     except requests.exceptions.RequestException:
         raise HTTPException(status_code=502, detail="问题向量化失败，请稍后重试")
     similarity_scores = [cosine_similarity(question_embedding, embedding) for embedding in knowledge_embeddings]
-    top_k=2
     score_threshold = 0.5
     scored_lines = sorted(zip(similarity_scores, knowledge_lines), reverse=True)
-    top_lines = [line for score, line in scored_lines[:top_k] if score >= score_threshold]
+    top_lines = [line for score, line in scored_lines[:TOP_K] if score >= score_threshold]
     if top_lines:
         numbered_lines = ["[" + str(line_number) + "] " + line for line_number, line in enumerate(top_lines, start=1)]
         retrieved_context = "\n".join(numbered_lines)
