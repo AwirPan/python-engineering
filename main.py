@@ -48,7 +48,7 @@ app = FastAPI()
 
 class ChatMessage(BaseModel):
     role: Literal["user", "assistant"]
-    content: str
+    content: str = Field(..., max_length=2000)
 
 class AskRequest(BaseModel):
     question:str=Field(...,min_length=1,max_length=200,description="用户提问内容，长度 1-200 字")
@@ -111,6 +111,7 @@ const questionInput = document.getElementById("question");
 const sendButton = document.getElementById("send");
 const answerBox = document.getElementById("answer");
 let conversationHistory = [];
+const MAX_HISTORY_LENGTH = 20;
 sendButton.addEventListener("click", async () => {
     let response;
     let data;
@@ -135,7 +136,7 @@ sendButton.addEventListener("click", async () => {
     const sourcesText = data.sources && data.sources.length > 0 ? data.sources.map((source, index) => "[" + (index + 1) + "] " + source).join("；") : "（本轮未使用资料）";
     answerBox.textContent += "问：" + questionInput.value + "\\n答：" + data.answer + "\\n参考：" + sourcesText + "\\n\\n";
     if (data.history) {
-        conversationHistory = data.history;
+        conversationHistory = data.history.slice(-MAX_HISTORY_LENGTH);
     }
     questionInput.value = "";
 });

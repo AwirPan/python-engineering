@@ -54,7 +54,7 @@ FastAPI 学习与练习用仓库。把之前 `rag-demo` 里的知识库问答搬
 ```
 
 - `question`：必填，1-200 字。
-- `history`：可选，之前的对话记录，每项是 `{"role": "user" 或 "assistant", "content": "..."}`，不传默认空列表。类型写成 `list[ChatMessage]`，由 Pydantic 模型校验：`role` 只能是 `user` 或 `assistant`（`Literal` 枚举），`content` 必须是字符串，缺字段或取值不对直接 422，不用在函数里自己写判断。服务端会先用 `history_messages` 把模型对象转成 dict 列表再拼进 `messages`，因为 `requests.post(json=...)` 不认识 Pydantic 对象。
+- `history`：可选，之前的对话记录，每项是 `{"role": "user" 或 "assistant", "content": "..."}`，不传默认空列表。类型写成 `list[ChatMessage]`，由 Pydantic 模型校验：`role` 只能是 `user` 或 `assistant`（`Literal` 枚举），`content` 必须是字符串，缺字段或取值不对直接 422，不用在函数里自己写判断；`Field(max_length=20)` 还限制最多 20 条（约 10 轮问答），超了同样 422，报 `List should have at most 20 items...`。20 是拍出来的经验值，不是普适上限。服务端会先用 `history_messages` 把模型对象转成 dict 列表再拼进 `messages`，因为 `requests.post(json=...)` 不认识 Pydantic 对象。
 
 响应：
 
@@ -132,11 +132,11 @@ FastAPI 学习与练习用仓库。把之前 `rag-demo` 里的知识库问答搬
 - 下一次请求把上次返回的 `history` 原样带上，服务端在它后面拼上新的问题，一起发给模型，所以模型能看到前面说过什么。
 - 前端页面里用 `conversationHistory` 这个变量存这份历史，每轮拿响应里的 `history` 整个替换掉。
 
-好处是服务重启不丢历史、不用处理多用户并发和清理；代价是请求体随轮数变长。`history` 的结构现在由 `ChatMessage` 校验，但只管 `role` 取值和 `content` 类型，内容是不是真实发生过的对话仍无法判断，调用方完全可以伪造一份；目前是自用小项目，暂时不处理。
+好处是服务重启不丢历史、不用处理多用户并发和清理；代价是请求体随轮数变长，所以后端用 `max_length=20` 封了顶，前端也用 `MAX_HISTORY_LENGTH = 20` 把每轮存下来的 `history` 截断成最后 20 条，两边对齐后不会聊到一半开始报 422。这是丢掉最老的消息换来的，不是保住全部上下文。`history` 的结构由 `ChatMessage` 校验，只管 `role` 取值和 `content` 类型，内容是不是真实发生过的对话仍无法判断，调用方完全可以伪造一份；目前是自用小项目，暂时不处理。
 
 ## `/chat` 页面
 
-`/chat` 返回一段 HTML，包含输入框、提问按钮和回答区。页面里的脚本做三件事：点按钮时用 `fetch` 向 `/ask` 发 POST，请求体带上输入框内容和 `conversationHistory`；拿到响应后把「问：… 答：… 参考：…」追加到回答区；把响应里的 `history` 存下来供下一轮用。
+`/chat` 返回一段 HTML，包含输入框、提问按钮和回答区。页面里的脚本做三件事：点按钮时用 `fetch` 向 `/ask` 发 POST，请求体带上输入框内容和 `conversationHistory`；拿到响应后把「问：… 答：… 参考：…」追加到回答区；把响应里的 `history` 用 `slice(-MAX_HISTORY_LENGTH)` 截成最后 20 条，存进 `conversationHistory` 供下一轮用——`MAX_HISTORY_LENGTH` 和后端 `Field(max_length=20)` 是两份手写的值，改一边要记得改另一边。
 
 「参考：」那行由 `sourcesText` 拼出：`sources` 非空就先给每行加上 `[1] [2]` 编号、再用 `；` 连起来，为空则显示「（本轮未使用资料）」，所以页面上能直接看出这一轮检索有没有带资料、以及第几条是哪条。编号用 `map((source, index) => ...)` 加，`index + 1` 和后端 `enumerate(..., start=1)` 对齐。
 
