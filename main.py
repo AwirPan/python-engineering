@@ -57,27 +57,30 @@ class AskRequest(BaseModel):
 
 @app.post("/ask")
 async def ask(ask_request: AskRequest):
+    question = ask_request.question.strip()
+    if not question:
+        raise HTTPException(status_code=422, detail="提问内容不能全是空白")
     history_characters = sum(len(message.content) for message in ask_request.history)
     if history_characters > MAX_HISTORY_CHARACTERS:
         raise HTTPException(status_code=422, detail="历史消息总字数超过上限，请开新对话")
     try:
-        question_embedding = get_embedding(ask_request.question)
+        question_embedding = get_embedding(question)
     except requests.exceptions.Timeout:
         raise HTTPException(status_code=504, detail="问题向量化超时，请稍后重试")
     except requests.exceptions.RequestException:
         raise HTTPException(status_code=502, detail="问题向量化失败，请稍后重试")
     try:
         similarity_scores = [cosine_similarity(question_embedding, embedding) for embedding in knowledge_embeddings]
-    except ValueError:
-        raise HTTPException(status_code=500, detail="向量维度不一致，检查 EMBEDDING_MODEL 配置")
+    except (ValueError, ZeroDivisionError):
+        raise HTTPException(status_code=500, detail="向量计算失败，检查 EMBEDDING_MODEL 配置")
     scored_lines = sorted(zip(similarity_scores, knowledge_lines), reverse=True)
     top_lines = [line for score, line in scored_lines[:TOP_K] if score >= SCORE_THRESHOLD]
     if top_lines:
         numbered_lines = ["[" + str(line_number) + "] " + line for line_number, line in enumerate(top_lines, start=1)]
         retrieved_context = "\n".join(numbered_lines)
-        content = retrieved_context + "\n" + ask_request.question
+        content = retrieved_context + "\n" + question
     else:
-        content = ask_request.question
+        content = question
     history_messages = [{"role": message.role, "content": message.content} for message in ask_request.history]
     messages = history_messages + [{"role": "user", "content": content}]
     payload = {"model": GENERATION_MODEL, "messages": [{"role": "system", "content": SYSTEM_PROMPT}] + messages}
