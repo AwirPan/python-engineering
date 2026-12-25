@@ -86,9 +86,9 @@ FastAPI 学习与练习用仓库。把之前 `rag-demo` 里的知识库问答搬
 
 ## 向量检索是怎么做的
 
-`get_embedding(text)` 调 `https://api.siliconflow.cn/v1/embeddings`，请求体是 `{"model": EMBEDDING_MODEL, "input": text}`（`EMBEDDING_MODEL` 在配置区，当前 `"BAAI/bge-m3"`），取 `response.json()["data"][0]["embedding"]`。bge-m3 输出 1024 维；换向量模型时要确认维度不变，否则 `cosine_similarity` 里的 `zip` 会按短的静默截断、算出不报错的错分数。DeepSeek 官方 API 不提供 embedding 端点，所以"生成"和"向量化"分给两家服务。
+`get_embedding(text)` 调 `https://api.siliconflow.cn/v1/embeddings`，请求体是 `{"model": EMBEDDING_MODEL, "input": text}`（`EMBEDDING_MODEL` 在配置区，当前 `"BAAI/bge-m3"`），取 `response.json()["data"][0]["embedding"]`。bge-m3 输出 1024 维；换向量模型时要确认维度不变，否则 `cosine_similarity` 里的 `zip` 会按短的静默截断、算出不报错的错分数——现在函数开头有 `len(vec_a) != len(vec_b)` 检查，不等就抛 `ValueError`，不再静默算错。DeepSeek 官方 API 不提供 embedding 端点，所以"生成"和"向量化"分给两家服务。
 
-`cosine_similarity(vec_a, vec_b)` 用纯 Python 实现余弦相似度：点积除以两个向量模长之积，值在 -1 到 1 之间，越接近 1 说明两段文本语义越接近。返回值不是概率也不是正确率，只是两个 1024 维向量夹角的余弦。
+`cosine_similarity(vec_a, vec_b)` 用纯 Python 实现余弦相似度：先检查两个向量长度相等，再点积除以两个向量模长之积，值在 -1 到 1 之间，越接近 1 说明两段文本语义越接近。返回值不是概率也不是正确率，只是两个 1024 维向量夹角的余弦。长度不等时抛 `ValueError`，但 `/ask` 没接这个异常，会变成 500 未捕获（换模型才会触发，属于配置错误，吵闹失败好过静默给错答案）。
 
 一个设计选择：超时异常**不在 `get_embedding` 里转成 `HTTPException`**，只让它往上冒，由 `/ask` 接住翻译。因为这个函数还被模块顶层建索引时调用，那里没有请求上下文，抛 `HTTPException` 只会变成一个普通异常对象、服务起不来且报错莫名。翻译权交给有请求上下文的调用方。
 

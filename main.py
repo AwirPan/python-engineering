@@ -32,6 +32,8 @@ def get_embedding(text):
     return embedding_response.json()["data"][0]["embedding"]
 
 def cosine_similarity(vec_a, vec_b):
+    if len(vec_a) != len(vec_b):
+        raise ValueError("两个向量维度不一致，检查 EMBEDDING_MODEL 是否换过")
     dot_product = sum(a * b for a, b in zip(vec_a, vec_b))
     norm_a = sum(a * a for a in vec_a) ** 0.5
     norm_b = sum(b * b for b in vec_b) ** 0.5
