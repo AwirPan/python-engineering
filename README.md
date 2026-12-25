@@ -78,7 +78,7 @@ FastAPI 学习与练习用仓库。把之前 `rag-demo` 里的知识库问答搬
 处理流程：
 
 1. `get_embedding(question)` 把问题变成 1024 维向量；服务启动时已用同样的函数把 7 行知识库各转一次，存在 `knowledge_embeddings` 里，两个列表下标对齐。`get_embedding` 里在 `post` 之后先调 `raise_for_status()`，上游非 2xx 时才抛 `HTTPError`，不会往下 `.json()["data"]` 撞 `KeyError`。这次调用被 `try` 包住：`Timeout` 在前、转 504「问题向量化超时，请稍后重试」，其余 `RequestException`（如 401/429）转 502「问题向量化失败，请稍后重试」——`Timeout` 是 `RequestException` 的子类，顺序反过来 504 就永远走不到。
-2. 用 `cosine_similarity` 逐条算问题向量与知识库向量的余弦相似度，得到 `similarity_scores`。
+2. 用 `cosine_similarity` 逐条算问题向量与知识库向量的余弦相似度，得到 `similarity_scores`。这一步也被 `try` 包住，维度不一致抛出的 `ValueError` 转成 500「向量维度不一致，检查 EMBEDDING_MODEL 配置」——选 500 是因为这不是上游返回了错，而是本地索引和问题向量的维度对不上，属于配置错误；由 `HTTPException` 返回 JSON，前端 `response.ok` 分支能读出中文提示，不再是未捕获异常的纯文本。
 3. 把分数和原文配对后按分数降序排，先取前 `TOP_K`（当前 2）条，再用 `SCORE_THRESHOLD`（当前 0.5）过滤，得到 `top_lines`。这两个值和 `REQUEST_TIMEOUT_SECONDS`、两个模型名都在模块顶部配置区，调检索行为不用进 `/ask` 里找；原来的局部 `top_k`、`score_threshold` 已挪上来改成全大写，函数里直接引用、不用 `global`。
 4. `top_lines` 非空时，先用 `enumerate(top_lines, start=1)` 给每行加 `[1] [2]` 前缀得到 `numbered_lines`，再用换行拼成 `retrieved_context` 放在问题前面组成 `content`；为空则不带资料，`content` 就是原问题。再用 `history_messages` 把 `ChatMessage` 对象列表转成 dict 列表，拼上本轮问题组成纯对话的 `messages`。
 5. 发请求时，在 `payload` 的 `messages` 前面临时拼一条 `role: system` 的规则消息（见下节），`model` 取自配置区常量 `GENERATION_MODEL`（当前 `deepseek-flash`），用 `requests.post` 调 DeepSeek 的 `chat/completions`，并传 `timeout=REQUEST_TIMEOUT_SECONDS`（当前 30 秒）；`requests.exceptions.Timeout` 被接住后转成 504「模型请求超时，请稍后重试」，其余 `RequestException`（DNS 解析失败、连接重置、SSL 错误等）转 502「模型请求失败，请稍后重试」，非 200 时也抛 502 但文案带上游状态码；即使 200，取 `answer` 那行也用 `try` 包住 `(ValueError, KeyError, IndexError, TypeError)`，响应体不是预期结构时转 502「模型返回格式异常，请稍后重试」；取到 `answer` 后还有两条顺序固定的检查：先 `isinstance(answer, str)`，不是字符串（比如上游返回 `"content": null`）转 502「模型返回内容不是文本，请稍后重试」，避免把 `None` 写进 `history`、让下一轮被 `ChatMessage` 挡成 422，也避免后面 `.strip()` 抛 `AttributeError`；再 `answer.strip()`，空串或纯空白转 502「模型返回内容为空，请稍后重试」。两条顺序不能反，类型检查在前才有 `.strip()` 可调。五类 502 靠文案区分（带「状态码」/不带/「格式异常」/「不是文本」/「内容为空」），解析那行只捕那四类异常、不用 `except Exception`，避免掩盖代码自身的错误。两处 504 文案不同，看错误就能分清卡在向量化还是生成。
@@ -88,7 +88,7 @@ FastAPI 学习与练习用仓库。把之前 `rag-demo` 里的知识库问答搬
 
 `get_embedding(text)` 调 `https://api.siliconflow.cn/v1/embeddings`，请求体是 `{"model": EMBEDDING_MODEL, "input": text}`（`EMBEDDING_MODEL` 在配置区，当前 `"BAAI/bge-m3"`），取 `response.json()["data"][0]["embedding"]`。bge-m3 输出 1024 维；换向量模型时要确认维度不变，否则 `cosine_similarity` 里的 `zip` 会按短的静默截断、算出不报错的错分数——现在函数开头有 `len(vec_a) != len(vec_b)` 检查，不等就抛 `ValueError`，不再静默算错。DeepSeek 官方 API 不提供 embedding 端点，所以"生成"和"向量化"分给两家服务。
 
-`cosine_similarity(vec_a, vec_b)` 用纯 Python 实现余弦相似度：先检查两个向量长度相等，再点积除以两个向量模长之积，值在 -1 到 1 之间，越接近 1 说明两段文本语义越接近。返回值不是概率也不是正确率，只是两个 1024 维向量夹角的余弦。长度不等时抛 `ValueError`，但 `/ask` 没接这个异常，会变成 500 未捕获（换模型才会触发，属于配置错误，吵闹失败好过静默给错答案）。
+`cosine_similarity(vec_a, vec_b)` 用纯 Python 实现余弦相似度：先检查两个向量长度相等，再点积除以两个向量模长之积，值在 -1 到 1 之间，越接近 1 说明两段文本语义越接近。返回值不是概率也不是正确率，只是两个 1024 维向量夹角的余弦。长度不等时抛 `ValueError`，`/ask` 里接住并转成 500「向量维度不一致，检查 EMBEDDING_MODEL 配置」（换模型才会触发，属于配置错误，吵闹失败好过静默给错答案）。只捕 `ValueError`，全零向量导致模长为 0 的 `ZeroDivisionError` 仍没接住。
 
 一个设计选择：超时异常**不在 `get_embedding` 里转成 `HTTPException`**，只让它往上冒，由 `/ask` 接住翻译。因为这个函数还被模块顶层建索引时调用，那里没有请求上下文，抛 `HTTPException` 只会变成一个普通异常对象、服务起不来且报错莫名。翻译权交给有请求上下文的调用方。
 

@@ -62,7 +62,10 @@ async def ask(ask_request: AskRequest):
         raise HTTPException(status_code=504, detail="问题向量化超时，请稍后重试")
     except requests.exceptions.RequestException:
         raise HTTPException(status_code=502, detail="问题向量化失败，请稍后重试")
-    similarity_scores = [cosine_similarity(question_embedding, embedding) for embedding in knowledge_embeddings]
+    try:
+        similarity_scores = [cosine_similarity(question_embedding, embedding) for embedding in knowledge_embeddings]
+    except ValueError:
+        raise HTTPException(status_code=500, detail="向量维度不一致，检查 EMBEDDING_MODEL 配置")
     scored_lines = sorted(zip(similarity_scores, knowledge_lines), reverse=True)
     top_lines = [line for score, line in scored_lines[:TOP_K] if score >= SCORE_THRESHOLD]
     if top_lines:
