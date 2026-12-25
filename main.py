@@ -17,7 +17,13 @@ SCORE_THRESHOLD = 0.5
 GENERATION_MODEL = "deepseek-flash"
 EMBEDDING_MODEL = "BAAI/bge-m3"
 headers = {"Authorization": "Bearer " + api_key}
-knowledge_lines = open("knowledge.txt", encoding="utf-8").read().splitlines()
+try:
+    with open("knowledge.txt", encoding="utf-8") as knowledge_file:
+        knowledge_lines = knowledge_file.read().splitlines()
+except FileNotFoundError as error:
+    raise RuntimeError("知识库文件 knowledge.txt 读不到，检查文件是否在项目根目录") from error
+if not knowledge_lines:
+    raise RuntimeError("知识库文件 knowledge.txt 没有内容，至少要有 1 行资料")
 
 def get_embedding(text):
     embedding_payload = {"model": EMBEDDING_MODEL, "input": text}
