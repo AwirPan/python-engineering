@@ -54,7 +54,7 @@ FastAPI 学习与练习用仓库。把之前 `rag-demo` 里的知识库问答搬
 ```
 
 - `question`：必填，1-200 字。
-- `history`：可选，之前的对话记录，每项是 `{"role": "user" 或 "assistant", "content": "..."}`，不传默认空列表。类型写成 `list[ChatMessage]`，由 Pydantic 模型校验：`role` 只能是 `user` 或 `assistant`（`Literal` 枚举），`content` 必须是字符串，缺字段或取值不对直接 422，不用在函数里自己写判断；`Field(max_length=20)` 还限制最多 20 条（约 10 轮问答），超了同样 422，报 `List should have at most 20 items...`。20 是拍出来的经验值，不是普适上限。服务端会先用 `history_messages` 把模型对象转成 dict 列表再拼进 `messages`，因为 `requests.post(json=...)` 不认识 Pydantic 对象。
+- `history`：可选，之前的对话记录，每项是 `{"role": "user" 或 "assistant", "content": "..."}`，不传默认空列表。类型写成 `list[ChatMessage]`，由 Pydantic 模型校验：`role` 只能是 `user` 或 `assistant`（`Literal` 枚举），`content` 必须是字符串且用 `Field(..., max_length=2000)` 限制单条最多 2000 字（超了报 `String should have at most 2000 characters`），缺字段或取值不对直接 422，不用在函数里自己写判断；`AskRequest.history` 上的 `Field(max_length=20)` 还限制最多 20 条（约 10 轮问答），超了同样 422，报 `List should have at most 20 items...`。此外 `/ask` 里用 `history_characters` 累加 `history_messages` 各条的 `content` 长度，超过配置区常量 `MAX_HISTORY_CHARACTERS`（当前 8000）就手动抛 422「历史消息总字数超过上限，请开新对话」——这是本项目唯一一处手动抛的 422，其余 422 都由 Pydantic 自动产生。于是条数、单条字长、总字数三层都封了顶。20、2000、8000 都是拍出来的经验值，不是普适上限。服务端会先用 `history_messages` 把模型对象转成 dict 列表再拼进 `messages`，因为 `requests.post(json=...)` 不认识 Pydantic 对象。
 
 响应：
 
@@ -76,6 +76,8 @@ FastAPI 学习与练习用仓库。把之前 `rag-demo` 里的知识库问答搬
 - `sources`：本轮真正拼进 `content` 的资料行，零命中时是空数组。它和 `history[0]["content"]` 前面的资料部分是同一批行、顺序一致，只是 `history` 里多了 `[1] [2]` 编号前缀；不是另算一份，用来交代回答的依据。
 
 处理流程：
+
+进函数后第一件事是用 `history_characters` 累加 `ask_request.history` 各条 `content` 的字数，超过配置区常量 `MAX_HISTORY_CHARACTERS`（当前 8000）就手动抛 422「历史消息总字数超过上限，请开新对话」——这里用的是模型对象的 `message.content` 属性访问，不是 dict 取值。它排在任何外部调用之前，所以超限不会白白发一次向量化请求，也不会被向量化的 502/504 盖掉真正原因。下面 1–6 步都是这次检查通过之后的流程。
 
 1. `get_embedding(question)` 把问题变成 1024 维向量；服务启动时已用同样的函数把 7 行知识库各转一次，存在 `knowledge_embeddings` 里，两个列表下标对齐。`get_embedding` 里在 `post` 之后先调 `raise_for_status()`，上游非 2xx 时才抛 `HTTPError`，不会往下 `.json()["data"]` 撞 `KeyError`。这次调用被 `try` 包住：`Timeout` 在前、转 504「问题向量化超时，请稍后重试」，其余 `RequestException`（如 401/429）转 502「问题向量化失败，请稍后重试」——`Timeout` 是 `RequestException` 的子类，顺序反过来 504 就永远走不到。
 2. 用 `cosine_similarity` 逐条算问题向量与知识库向量的余弦相似度，得到 `similarity_scores`。这一步也被 `try` 包住，维度不一致抛出的 `ValueError` 转成 500「向量维度不一致，检查 EMBEDDING_MODEL 配置」——选 500 是因为这不是上游返回了错，而是本地索引和问题向量的维度对不上，属于配置错误；由 `HTTPException` 返回 JSON，前端 `response.ok` 分支能读出中文提示，不再是未捕获异常的纯文本。
@@ -132,7 +134,7 @@ FastAPI 学习与练习用仓库。把之前 `rag-demo` 里的知识库问答搬
 - 下一次请求把上次返回的 `history` 原样带上，服务端在它后面拼上新的问题，一起发给模型，所以模型能看到前面说过什么。
 - 前端页面里用 `conversationHistory` 这个变量存这份历史，每轮拿响应里的 `history` 整个替换掉。
 
-好处是服务重启不丢历史、不用处理多用户并发和清理；代价是请求体随轮数变长，所以后端用 `max_length=20` 封了顶，前端也用 `MAX_HISTORY_LENGTH = 20` 把每轮存下来的 `history` 截断成最后 20 条，两边对齐后不会聊到一半开始报 422。这是丢掉最老的消息换来的，不是保住全部上下文。`history` 的结构由 `ChatMessage` 校验，只管 `role` 取值和 `content` 类型，内容是不是真实发生过的对话仍无法判断，调用方完全可以伪造一份；目前是自用小项目，暂时不处理。
+好处是服务重启不丢历史、不用处理多用户并发和清理；代价是请求体随轮数变长，所以后端用 `max_length=20` 封条数、`max_length=2000` 封单条字长、`MAX_HISTORY_CHARACTERS`（8000）封总字数，前端也用 `MAX_HISTORY_LENGTH = 20` 把每轮存下来的 `history` 截断成最后 20 条，两边对齐后不会聊到一半开始报 422。这是丢掉最老的消息换来的，不是保住全部上下文。`history` 的结构由 `ChatMessage` 校验，只管 `role` 取值和 `content` 类型与长度，内容是不是真实发生过的对话仍无法判断，调用方完全可以伪造一份；目前是自用小项目，暂时不处理。
 
 ## `/chat` 页面
 

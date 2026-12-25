@@ -13,6 +13,7 @@ embedding_headers = {"Authorization": "Bearer " + embedding_api_key}
 api_url = "https://api.deepseek.com/chat/completions"
 REQUEST_TIMEOUT_SECONDS = 30
 TOP_K = 2
+MAX_HISTORY_CHARACTERS = 8000
 SCORE_THRESHOLD = 0.5
 GENERATION_MODEL = "deepseek-flash"
 EMBEDDING_MODEL = "BAAI/bge-m3"
@@ -56,6 +57,9 @@ class AskRequest(BaseModel):
 
 @app.post("/ask")
 async def ask(ask_request: AskRequest):
+    history_characters = sum(len(message.content) for message in ask_request.history)
+    if history_characters > MAX_HISTORY_CHARACTERS:
+        raise HTTPException(status_code=422, detail="历史消息总字数超过上限，请开新对话")
     try:
         question_embedding = get_embedding(ask_request.question)
     except requests.exceptions.Timeout:
