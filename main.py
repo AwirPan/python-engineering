@@ -52,7 +52,7 @@ class ChatMessage(BaseModel):
 
 class AskRequest(BaseModel):
     question:str=Field(...,min_length=1,max_length=200,description="用户提问内容，长度 1-200 字")
-    history: list[ChatMessage] = Field(default_factory=list, description="之前的对话记录，每项含 role 和 content")
+    history: list[ChatMessage] = Field(default_factory=list, max_length=20, description="之前的对话记录，每项含 role 和 content，最多 20 条")
 
 @app.post("/ask")
 async def ask(ask_request: AskRequest):
