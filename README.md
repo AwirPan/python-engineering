@@ -144,6 +144,8 @@ FastAPI 学习与练习用仓库。把之前 `rag-demo` 里的知识库问答搬
 
 `fetch` 和 `response.json()` 一起放在 `try` 里：连不上服务、或响应体不是 JSON（比如 FastAPI 未捕获异常返回的 500），都会在 `catch` 里显示「答：请求失败（没拿到服务响应）」并 `return`。拿到响应后先用 `response.ok` 判一次：为假就显示「答：请求失败（状态码）：detail」并 `return`，不再往下读 `data.answer`、`data.history`、`data.sources`。`detail` 可能是数组（Pydantic 校验失败时每项带 `msg`），先用 `detailText` 把各条的 `msg` 用 `；` 连成一行文字再显示；取不到时兜底显示「未知错误」。所以 502、504 这类错误在页面上是一句人话，而不是 `undefined`；两处错误分支也都不会更新 `conversationHistory`。
 
+整个处理逻辑外面又套了一层 `try/finally`：点击后先 `sendButton.disabled = true`，`finally` 里再设回 `false`。等待回答期间按钮点不动，防止手快点两下发出两份请求、把两份问答都塞进 `conversationHistory`；正常结束、`response.ok` 为假提前 `return`、`fetch` 或 `json()` 抛错进 `catch`，`return` 也不会跳过 `finally`，所以每条路径按钮都能恢复，不会卡死在禁用状态。
+
 回答区用 `textContent` 写入而不是 `innerHTML`，避免模型返回的内容被当 HTML 执行；容器设了 `white-space: pre-wrap`，换行才会真的显示成换行。
 
 页面里写 JS 的换行转义要写 `\\n`：这段 HTML 是放在 Python 三引号字符串里返回的，写成 `\n` 会被 Python 先变成真换行符，浏览器收到一个没闭合的 JS 字符串，整个脚本报语法错误、一行都不执行。

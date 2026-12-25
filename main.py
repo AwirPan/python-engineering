@@ -120,32 +120,37 @@ const answerBox = document.getElementById("answer");
 let conversationHistory = [];
 const MAX_HISTORY_LENGTH = 20;
 sendButton.addEventListener("click", async () => {
-    let response;
-    let data;
+    sendButton.disabled = true;
     try {
-        response = await fetch("/ask", {
-            method: "POST",
-            headers: {"Content-Type": "application/json"},
-            body: JSON.stringify({question: questionInput.value, history: conversationHistory})
-        });
-        data = await response.json();
-    } catch (error) {
-        answerBox.textContent += "问：" + questionInput.value + "\\n答：请求失败（没拿到服务响应）\\n\\n";
+        let response;
+        let data;
+        try {
+            response = await fetch("/ask", {
+                method: "POST",
+                headers: {"Content-Type": "application/json"},
+                body: JSON.stringify({question: questionInput.value, history: conversationHistory})
+            });
+            data = await response.json();
+        } catch (error) {
+            answerBox.textContent += "问：" + questionInput.value + "\\n答：请求失败（没拿到服务响应）\\n\\n";
+            questionInput.value = "";
+            return;
+        }
+        if (!response.ok) {
+            const detailText = Array.isArray(data.detail) ? data.detail.map(item => item.msg || JSON.stringify(item)).join("；") : (data.detail || "未知错误");
+            answerBox.textContent += "问：" + questionInput.value + "\\n答：请求失败（" + response.status + "）：" + detailText + "\\n\\n";
+            questionInput.value = "";
+            return;
+        }
+        const sourcesText = data.sources && data.sources.length > 0 ? data.sources.map((source, index) => "[" + (index + 1) + "] " + source).join("；") : "（本轮未使用资料）";
+        answerBox.textContent += "问：" + questionInput.value + "\\n答：" + data.answer + "\\n参考：" + sourcesText + "\\n\\n";
+        if (data.history) {
+            conversationHistory = data.history.slice(-MAX_HISTORY_LENGTH);
+        }
         questionInput.value = "";
-        return;
+    } finally {
+        sendButton.disabled = false;
     }
-    if (!response.ok) {
-        const detailText = Array.isArray(data.detail) ? data.detail.map(item => item.msg || JSON.stringify(item)).join("；") : (data.detail || "未知错误");
-        answerBox.textContent += "问：" + questionInput.value + "\\n答：请求失败（" + response.status + "）：" + detailText + "\\n\\n";
-        questionInput.value = "";
-        return;
-    }
-    const sourcesText = data.sources && data.sources.length > 0 ? data.sources.map((source, index) => "[" + (index + 1) + "] " + source).join("；") : "（本轮未使用资料）";
-    answerBox.textContent += "问：" + questionInput.value + "\\n答：" + data.answer + "\\n参考：" + sourcesText + "\\n\\n";
-    if (data.history) {
-        conversationHistory = data.history.slice(-MAX_HISTORY_LENGTH);
-    }
-    questionInput.value = "";
 });
 </script>
 </body>
