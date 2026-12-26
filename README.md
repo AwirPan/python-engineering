@@ -54,7 +54,7 @@ FastAPI 学习与练习用仓库。把之前 `rag-demo` 里的知识库问答搬
 ```
 
 - `question`：必填，1-200 字，由 Pydantic 在进入 `/ask` 前校验（`min_length=1`、`max_length=200`，量的是原始字符串）。进 `/ask` 后第一件事是对它 `ask_request.question.strip()` 去掉首尾空白得到局部变量 `question`，结果为空（全是空格、制表符、换行）就手动抛 422「提问内容不能全是空白」；后面向量化和拼 `content` 都用这个 `question`，首尾空格不再带进检索和 prompt。长度校验发生在 `strip()` 之前，所以 `"  199 字  "` 也能过 200 字限制，只是数据先被清理过。
-- `history`：可选，之前的对话记录，每项是 `{"role": "user" 或 "assistant", "content": "..."}`，不传默认空列表。类型写成 `list[ChatMessage]`，由 Pydantic 模型校验：`role` 只能是 `user` 或 `assistant`（`Literal` 枚举），`content` 必须是字符串且用 `Field(..., max_length=2000)` 限制单条最多 2000 字（超了报 `String should have at most 2000 characters`），缺字段或取值不对直接 422，不用在函数里自己写判断；`AskRequest.history` 上的 `Field(max_length=20)` 还限制最多 20 条（约 10 轮问答），超了同样 422，报 `List should have at most 20 items...`。此外 `/ask` 里用 `history_characters` 累加 `history_messages` 各条的 `content` 长度，超过配置区常量 `MAX_HISTORY_CHARACTERS`（当前 8000）就手动抛 422「历史消息总字数超过上限，请开新对话」——这是本项目两处手动抛的 422 之一（另一处是提问 `strip()` 后为空），其余 422 都由 Pydantic 自动产生。于是条数、单条字长、总字数三层都封了顶。20、2000、8000 都是拍出来的经验值，不是普适上限。服务端会先用 `history_messages` 把模型对象转成 dict 列表再拼进 `messages`，因为 `requests.post(json=...)` 不认识 Pydantic 对象。
+- `history`：可选，之前的对话记录，每项是 `{"role": "user" 或 "assistant", "content": "..."}`，不传默认空列表。类型写成 `list[ChatMessage]`，由 Pydantic 模型校验：`role` 只能是 `user` 或 `assistant`（`Literal` 枚举），`content` 必须是字符串且用 `Field(..., max_length=2000)` 限制单条最多 2000 字（超了报 `String should have at most 2000 characters`），缺字段或取值不对直接 422，不用在函数里自己写判断；`AskRequest.history` 上的 `Field(max_length=MAX_HISTORY_MESSAGES)` 还限制最多 20 条（约 10 轮问答，常量在配置区、当前 20），超了同样 422，报 `List should have at most 20 items...`。此外 `/ask` 里用 `history_characters` 累加 `history_messages` 各条的 `content` 长度，超过配置区常量 `MAX_HISTORY_CHARACTERS`（当前 8000）就手动抛 422「历史消息总字数超过上限，请开新对话」——这是本项目两处手动抛的 422 之一（另一处是提问 `strip()` 后为空），其余 422 都由 Pydantic 自动产生。于是条数、单条字长、总字数三层都封了顶。20、2000、8000 都是拍出来的经验值，不是普适上限。服务端会先用 `history_messages` 把模型对象转成 dict 列表再拼进 `messages`，因为 `requests.post(json=...)` 不认识 Pydantic 对象。
 
 响应：
 
@@ -72,7 +72,7 @@ FastAPI 学习与练习用仓库。把之前 `rag-demo` 里的知识库问答搬
 命中情况来自实测：这一问只有「内部项目代号 蓝隼-7。」过了 0.5 的门槛，所以 `content` 里只有一条资料，不是固定两条。按当前代码，这条资料在 `history` 里会带 `[1] ` 前缀，在 `sources` 里不带；`answer` 里的引用标注是软约束，模型这轮标不标 `[1]` 都不算错，示例按没标时写。
 
 - `answer`：模型回答。
-- `history`：更新后的完整对话，下一轮原样带回。
+- `history`：更新后的对话，下一轮原样带回。服务端在返回前用 `updated_messages[-MAX_HISTORY_MESSAGES:]` 裁成最后 20 条，超过时丢掉最老的消息；所以响应里的 `history` 满足下一轮请求的条数约束，可以直接复用，不用担心比 `Field(max_length=...)` 允许的多。
 - `sources`：本轮真正拼进 `content` 的资料行，零命中时是空数组。它和 `history[0]["content"]` 前面的资料部分是同一批行、顺序一致，只是 `history` 里多了 `[1] [2]` 编号前缀；不是另算一份，用来交代回答的依据。
 
 处理流程：
@@ -84,7 +84,7 @@ FastAPI 学习与练习用仓库。把之前 `rag-demo` 里的知识库问答搬
 3. 把分数和原文配对后按分数降序排，先取前 `TOP_K`（当前 2）条，再用 `SCORE_THRESHOLD`（当前 0.5）过滤，得到 `top_lines`。这两个值和 `REQUEST_TIMEOUT_SECONDS`、两个模型名都在模块顶部配置区，调检索行为不用进 `/ask` 里找；原来的局部 `top_k`、`score_threshold` 已挪上来改成全大写，函数里直接引用、不用 `global`。
 4. `top_lines` 非空时，先用 `enumerate(top_lines, start=1)` 给每行加 `[1] [2]` 前缀得到 `numbered_lines`，再用换行拼成 `retrieved_context` 放在问题前面组成 `content`；为空则不带资料，`content` 就是原问题。再用 `history_messages` 把 `ChatMessage` 对象列表转成 dict 列表，拼上本轮问题组成纯对话的 `messages`。
 5. 发请求时，在 `payload` 的 `messages` 前面临时拼一条 `role: system` 的规则消息（见下节），`model` 取自配置区常量 `GENERATION_MODEL`（当前 `deepseek-flash`），用 `requests.post` 调 DeepSeek 的 `chat/completions`，并传 `timeout=REQUEST_TIMEOUT_SECONDS`（当前 30 秒）；`requests.exceptions.Timeout` 被接住后转成 504「模型请求超时，请稍后重试」，其余 `RequestException`（DNS 解析失败、连接重置、SSL 错误等）转 502「模型请求失败，请稍后重试」，非 200 时也抛 502 但文案带上游状态码；即使 200，取 `answer` 那行也用 `try` 包住 `(ValueError, KeyError, IndexError, TypeError)`，响应体不是预期结构时转 502「模型返回格式异常，请稍后重试」；取到 `answer` 后还有两条顺序固定的检查：先 `isinstance(answer, str)`，不是字符串（比如上游返回 `"content": null`）转 502「模型返回内容不是文本，请稍后重试」，避免把 `None` 写进 `history`、让下一轮被 `ChatMessage` 挡成 422，也避免后面 `.strip()` 抛 `AttributeError`；再 `answer.strip()`，空串或纯空白转 502「模型返回内容为空，请稍后重试」。两条顺序不能反，类型检查在前才有 `.strip()` 可调。五类 502 靠文案区分（带「状态码」/不带/「格式异常」/「不是文本」/「内容为空」），解析那行只捕那四类异常、不用 `except Exception`，避免掩盖代码自身的错误。两处 504 文案不同，看错误就能分清卡在向量化还是生成。
-6. 从 `choices[0]["message"]["content"]` 取回答，追加成一条 `assistant` 消息；把 `answer`、新的 `history` 和 `sources`（即 `top_lines`）一起返回。
+6. 从 `choices[0]["message"]["content"]` 取回答，追加成一条 `assistant` 消息得到 `updated_messages`；返回时 `history` 用 `updated_messages[-MAX_HISTORY_MESSAGES:]` 只取最后 20 条，和 `answer`、`sources`（即 `top_lines`）一起返回。入参的 `history` 已经用同一个常量封过 20 条，本轮再拼上 user 和 assistant 两条最多 22 条，不裁就会出现「返回的 history 比下一轮允许带入的还多」，在 `/docs` 里把响应原样带回去直接 422。
 
 ## 向量检索是怎么做的
 
@@ -134,11 +134,11 @@ FastAPI 学习与练习用仓库。把之前 `rag-demo` 里的知识库问答搬
 - 下一次请求把上次返回的 `history` 原样带上，服务端在它后面拼上新的问题，一起发给模型，所以模型能看到前面说过什么。
 - 前端页面里用 `conversationHistory` 这个变量存这份历史，每轮拿响应里的 `history` 整个替换掉。
 
-好处是服务重启不丢历史、不用处理多用户并发和清理；代价是请求体随轮数变长，所以后端用 `max_length=20` 封条数、`max_length=2000` 封单条字长、`MAX_HISTORY_CHARACTERS`（8000）封总字数，前端也用 `MAX_HISTORY_LENGTH = 20` 把每轮存下来的 `history` 截断成最后 20 条，两边对齐后不会聊到一半开始报 422。这是丢掉最老的消息换来的，不是保住全部上下文。`history` 的结构由 `ChatMessage` 校验，只管 `role` 取值和 `content` 类型与长度，内容是不是真实发生过的对话仍无法判断，调用方完全可以伪造一份；目前是自用小项目，暂时不处理。
+好处是服务重启不丢历史、不用处理多用户并发和清理；代价是请求体随轮数变长，所以后端用配置区常量 `MAX_HISTORY_MESSAGES`（当前 20，同时用在 `Field(max_length=...)` 和返回时的裁剪）封条数、`max_length=2000` 封单条字长、`MAX_HISTORY_CHARACTERS`（8000）封总字数，前端也用 `MAX_HISTORY_LENGTH = 20` 把每轮存下来的 `history` 截断成最后 20 条，后端返回裁剪加前端截断、三处值对齐后不会聊到一半开始报 422。这是丢掉最老的消息换来的，不是保住全部上下文。`history` 的结构由 `ChatMessage` 校验，只管 `role` 取值和 `content` 类型与长度，内容是不是真实发生过的对话仍无法判断，调用方完全可以伪造一份；目前是自用小项目，暂时不处理。
 
 ## `/chat` 页面
 
-`/chat` 返回一段 HTML，包含输入框、提问按钮和回答区。页面里的脚本做三件事：点按钮时用 `fetch` 向 `/ask` 发 POST，请求体带上输入框内容和 `conversationHistory`；拿到响应后把「问：… 答：… 参考：…」追加到回答区；把响应里的 `history` 用 `slice(-MAX_HISTORY_LENGTH)` 截成最后 20 条，存进 `conversationHistory` 供下一轮用——`MAX_HISTORY_LENGTH` 和后端 `Field(max_length=20)` 是两份手写的值，改一边要记得改另一边。
+`/chat` 返回一段 HTML，包含输入框、提问按钮和回答区。页面里的脚本做三件事：点按钮时用 `fetch` 向 `/ask` 发 POST，请求体带上输入框内容和 `conversationHistory`；拿到响应后把「问：… 答：… 参考：…」追加到回答区；把响应里的 `history` 用 `slice(-MAX_HISTORY_LENGTH)` 截成最后 20 条，存进 `conversationHistory` 供下一轮用——`MAX_HISTORY_LENGTH` 和后端配置区的 `MAX_HISTORY_MESSAGES` 是两份手写的值，改一边要记得改另一边（后端里 `Field(max_length=...)` 和返回裁剪共用后者，只有一处要改）。
 
 「参考：」那行由 `sourcesText` 拼出：`sources` 非空就先给每行加上 `[1] [2]` 编号、再用 `；` 连起来，为空则显示「（本轮未使用资料）」，所以页面上能直接看出这一轮检索有没有带资料、以及第几条是哪条。编号用 `map((source, index) => ...)` 加，`index + 1` 和后端 `enumerate(..., start=1)` 对齐。
 

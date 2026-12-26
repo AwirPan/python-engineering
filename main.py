@@ -14,6 +14,7 @@ api_url = "https://api.deepseek.com/chat/completions"
 REQUEST_TIMEOUT_SECONDS = 30
 TOP_K = 2
 MAX_HISTORY_CHARACTERS = 8000
+MAX_HISTORY_MESSAGES = 20
 SCORE_THRESHOLD = 0.5
 GENERATION_MODEL = "deepseek-flash"
 EMBEDDING_MODEL = "BAAI/bge-m3"
@@ -53,7 +54,7 @@ class ChatMessage(BaseModel):
 
 class AskRequest(BaseModel):
     question:str=Field(...,min_length=1,max_length=200,description="用户提问内容，长度 1-200 字")
-    history: list[ChatMessage] = Field(default_factory=list, max_length=20, description="之前的对话记录，每项含 role 和 content，最多 20 条")
+    history: list[ChatMessage] = Field(default_factory=list, max_length=MAX_HISTORY_MESSAGES, description="之前的对话记录，每项含 role 和 content，最多 20 条")
 
 @app.post("/ask")
 async def ask(ask_request: AskRequest):
@@ -101,7 +102,7 @@ async def ask(ask_request: AskRequest):
     if not answer.strip():
         raise HTTPException(status_code=502, detail="模型返回内容为空，请稍后重试")
     updated_messages = messages + [{"role": "assistant", "content": answer}]
-    return {"answer": answer, "history": updated_messages,"sources":top_lines}
+    return {"answer": answer, "history": updated_messages[-MAX_HISTORY_MESSAGES:],"sources":top_lines}
 
 @app.get("/chat", response_class=HTMLResponse)
 async def chat_page():
