@@ -146,6 +146,8 @@ FastAPI 学习与练习用仓库。把之前 `rag-demo` 里的知识库问答搬
 
 整个处理逻辑外面又套了一层 `try/finally`：点击后先 `sendButton.disabled = true`，`finally` 里再设回 `false`。等待回答期间按钮点不动，防止手快点两下发出两份请求、把两份问答都塞进 `conversationHistory`；正常结束、`response.ok` 为假提前 `return`、`fetch` 或 `json()` 抛错进 `catch`，`return` 也不会跳过 `finally`，所以每条路径按钮都能恢复，不会卡死在禁用状态。
 
+输入框上另挂了一个 `keydown` 监听：`event.key === "Enter"` 时调 `sendButton.click()`，也就是回车不算另一套逻辑，而是复用按钮点击的那套处理。好处是防连点的 `disabled` 对回车同样有效——浏览器不会对 `disabled` 的按钮派发 `click`，所以等待期间连按回车也发不出第二个请求；不用在键盘分支里再写一遍禁用判断。代价是这里依赖了「`disabled` 元素不派发 click」这条浏览器行为，如果以后把 `disabled` 换成别的方式（比如一个布尔标记），这条保护就要重新检查。
+
 回答区用 `textContent` 写入而不是 `innerHTML`，避免模型返回的内容被当 HTML 执行；容器设了 `white-space: pre-wrap`，换行才会真的显示成换行。
 
 页面里写 JS 的换行转义要写 `\\n`：这段 HTML 是放在 Python 三引号字符串里返回的，写成 `\n` 会被 Python 先变成真换行符，浏览器收到一个没闭合的 JS 字符串，整个脚本报语法错误、一行都不执行。

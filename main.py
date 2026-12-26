@@ -153,6 +153,11 @@ sendButton.addEventListener("click", async () => {
         sendButton.disabled = false;
     }
 });
+questionInput.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+        sendButton.click();
+    }
+});
 </script>
 </body>
 </html>"""
